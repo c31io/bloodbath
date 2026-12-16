@@ -20,6 +20,7 @@ export class Tools {
       <label><input type="checkbox" data-ch="world" checked> vision + world</label>
       <label><input type="checkbox" data-ch="heat" checked> heat (near)</label>
       <label><input type="checkbox" data-ch="co2" checked> CO2 (far)</label>
+      <label><input type="checkbox" id="tools-collision"> collision wireframe</label>
       <label>mosquito time <input type="range" id="tools-time" min="0.1" max="2" step="0.05" value="0.4"> <span id="tools-time-val">0.40×</span></label>
       <label class="insp"><input type="checkbox" id="tools-inspect"> inspector (click an entity)</label>
       <pre id="tools-inspector" style="display:none"></pre>
@@ -35,6 +36,8 @@ export class Tools {
         this.channels[box.dataset.ch as keyof SenseChannels] = box.checked;
       });
     }
+    const collision = this.panel.querySelector<HTMLInputElement>("#tools-collision")!;
+    collision.addEventListener("change", () => this.view.showCollision(collision.checked));
     const time = this.panel.querySelector<HTMLInputElement>("#tools-time")!;
     time.addEventListener("input", () => {
       const world = this.getWorld();

@@ -11,6 +11,8 @@ describe("model placement", () => {
     const box = new THREE.Box3().setFromObject(wrapper, true);
     expect(box.min.y).toBeCloseTo(0); // grounded on the floor plane
     expect(box.max.y).toBeCloseTo(0.5); // longest dim (4) scaled to size (2)
+    expect(box.max.z - box.min.z).toBeCloseTo(2);
+    expect(box.max.x - box.min.x).toBeCloseTo(0.5);
     const center = box.getCenter(new THREE.Vector3());
     expect(center.x).toBeCloseTo(1);
     expect(center.z).toBeCloseTo(2);
@@ -22,6 +24,7 @@ describe("model placement", () => {
     placeModel(wrapper, { file: "test", pos: [0, 0.58, 0], size: 1.75, rotZ: Math.PI / 2 });
     const box = new THREE.Box3().setFromObject(wrapper, true);
     expect(box.min.y).toBeCloseTo(0.58); // rests on the given plane, not below
+    expect(box.max.x - box.min.x).toBeCloseTo(1.75);
   });
 });
 

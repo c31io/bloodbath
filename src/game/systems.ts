@@ -1,7 +1,8 @@
 import { drainEnergy, FEED_ENERGY_REGEN, sipNectar } from "../domain/resources.js";
 import { tickHost } from "../domain/suspicion.js";
 import { HERO_BODY, PLUME_COUNT, type EggSpotC, type FemalePath, type Fan, type Host, type Mosquito, type Plant, type Plume, type Pos } from "./components.js";
-import { ROOM, SOLIDS, type Collider, type SolidBox } from "./bedroom.js";
+import { ROOM } from "./bedroom.js";
+import { move, nearestPerch, sweep, type Collider } from "./collision.js";
 import {
   DAWN_SECONDS,
   playerState,
@@ -25,54 +26,13 @@ export const COURTSHIP_TOLERANCE = 0.4;
 export const COURTSHIP_RESONANCE_RATE = 14;
 export const COURTSHIP_LOSE_RATE = 40;
 
-/** Closest unobstructed perch on an entity's collider. Range is measured from
- * the surface, not the entity anchor; a long Host can be reached at either end. */
-function nearestPerch(boxes: SolidBox[], pos: Pos): { point: Pos; distance: number } | null {
-  let nearest: { point: Pos; distance: number } | null = null;
-  for (const b of boxes) {
-    const x = Math.min(Math.max(pos.x, b.minX), b.maxX);
-    const y = Math.min(Math.max(pos.y, b.minY), b.maxY);
-    const z = Math.min(Math.max(pos.z, b.minZ), b.maxZ);
-    const dx = pos.x - x, dy = pos.y - y, dz = pos.z - z;
-    let distance = Math.hypot(dx, dy, dz);
-    if (distance >= LAND_RANGE || (nearest && distance >= nearest.distance)) continue;
-    let point: Pos;
-    if (distance > 0) {
-      point = { x: x + dx / distance * 0.06, y: y + dy / distance * 0.06, z: z + dz / distance * 0.06 };
-    } else {
-      // Exactly on a face: prefer the nearest outward face, not its interior.
-      const faces = [
-        pos.x - b.minX, b.maxX - pos.x,
-        pos.y - b.minY, b.maxY - pos.y,
-        pos.z - b.minZ, b.maxZ - pos.z,
-      ];
-      const face = faces.indexOf(Math.min(...faces));
-      point = { x: pos.x, y: pos.y, z: pos.z };
-      if (face === 0) point.x = b.minX - 0.06;
-      else if (face === 1) point.x = b.maxX + 0.06;
-      else if (face === 2) point.y = b.minY - 0.06;
-      else if (face === 3) point.y = b.maxY + 0.06;
-      else if (face === 4) point.z = b.minZ - 0.06;
-      else point.z = b.maxZ + 0.06;
-      distance = faces[face]!;
-    }
-    if (point.x < ROOM.minX + 0.06 || point.x > ROOM.maxX - 0.06 ||
-        point.y < 0.04 || point.y > ROOM.height - 0.06 ||
-        point.z < ROOM.minZ + 0.06 || point.z > ROOM.maxZ - 0.06) continue;
-    if (SOLIDS.some((s) => point.x > s.minX && point.x < s.maxX &&
-        point.y > s.minY && point.y < s.maxY && point.z > s.minZ && point.z < s.maxZ)) continue;
-    nearest = { point, distance };
-  }
-  return nearest;
-}
-
 function landOn(w: NightWorld, ids: number[], preferNearbyInteraction = false): void {
   const p = playerState(w);
   if (!p || p.mosquito.landedOn !== null) return;
   let selected: { id: number; point: Pos; distance: number } | null = null;
   for (const id of ids) {
-    const candidate = nearestPerch(w.get<Collider>(id, "collider")!.boxes, p.pos);
-    if (!candidate || (selected && candidate.distance >= selected.distance)) continue;
+    const candidate = nearestPerch(w.get<Collider>(id, "collider")!, p.pos, selected?.distance ?? LAND_RANGE);
+    if (!candidate) continue;
     selected = { id, ...candidate };
   }
   if (!selected) return;
@@ -246,11 +206,7 @@ export function registerLogicSystems(world: NightWorld): void {
     vel.x *= drag;
     vel.y *= drag;
     vel.z *= drag;
-    pos.x += vel.x * dt;
-    pos.y += vel.y * dt;
-    pos.z += vel.z * dt;
-
-
+    move(pos, vel, dt);
 
     const drainRate =
       (mosquito.sex === "male" ? PASSIVE_DRAIN_MALE : PASSIVE_DRAIN_FEMALE) +
@@ -262,49 +218,6 @@ export function registerLogicSystems(world: NightWorld): void {
     const p = playerState(w);
     if (!p || p.mosquito.landedOn !== null) return;
     const { pos, vel, mosquito } = p;
-    // room shell
-    if (pos.x < ROOM.minX + 0.05 || pos.x > ROOM.maxX - 0.05) {
-      pos.x = Math.max(ROOM.minX + 0.05, Math.min(ROOM.maxX - 0.05, pos.x));
-      vel.x *= -0.2;
-    }
-    if (pos.z < ROOM.minZ + 0.05 || pos.z > ROOM.maxZ - 0.05) {
-      pos.z = Math.max(ROOM.minZ + 0.05, Math.min(ROOM.maxZ - 0.05, pos.z));
-      vel.z *= -0.2;
-    }
-    // static furniture: push out of the least-penetrated face that the room
-    // shell would not immediately undo (a box face behind a wall clamp or the
-    // floor is not an exit), then damped bounce on that axis. Placement sits
-    // a near-plane-clearing 2.5cm off the face so pressing against furniture
-    // never renders from inside its mesh.
-    for (const s of SOLIDS) {
-      if (pos.x <= s.minX || pos.x >= s.maxX || pos.y <= s.minY || pos.y >= s.maxY || pos.z <= s.minZ || pos.z >= s.maxZ) continue;
-      const exits: Array<[number, "x" | "y" | "z", number, number]> = [];
-      if (ROOM.minX + 0.05 <= s.minX) exits.push([pos.x - s.minX, "x", Math.max(ROOM.minX + 0.05, s.minX - 0.025), s.minX]);
-      if (s.maxX <= ROOM.maxX - 0.05) exits.push([s.maxX - pos.x, "x", Math.min(ROOM.maxX - 0.05, s.maxX + 0.025), s.maxX]);
-      if (0.03 <= s.minY) exits.push([pos.y - s.minY, "y", Math.max(0.03, s.minY - 0.025), s.minY]);
-      if (s.maxY <= ROOM.height - 0.05) exits.push([s.maxY - pos.y, "y", Math.min(ROOM.height - 0.05, s.maxY + 0.025), s.maxY]);
-      if (ROOM.minZ + 0.05 <= s.minZ) exits.push([pos.z - s.minZ, "z", Math.max(ROOM.minZ + 0.05, s.minZ - 0.025), s.minZ]);
-      if (s.maxZ <= ROOM.maxZ - 0.05) exits.push([s.maxZ - pos.z, "z", Math.min(ROOM.maxZ - 0.05, s.maxZ + 0.025), s.maxZ]);
-      if (exits.length === 0) continue;
-      const [, axis, place, raw] = exits.reduce((a, b) => (b[0] < a[0] ? b : a));
-      const c = { x: pos.x, y: pos.y, z: pos.z };
-      if (axis === "x") c.x = place;
-      else if (axis === "y") c.y = place;
-      else c.z = place;
-      // the standoff can land inside a neighbor (the vase on the nightstand
-      // top): fall back to the bare face, which bounds both boxes exactly
-      if (SOLIDS.some((s) => c.x > s.minX && c.x < s.maxX && c.y > s.minY && c.y < s.maxY && c.z > s.minZ && c.z < s.maxZ)) {
-        if (axis === "x") c.x = raw;
-        else if (axis === "y") c.y = raw;
-        else c.z = raw;
-      }
-      pos.x = c.x;
-      pos.y = c.y;
-      pos.z = c.z;
-      if (axis === "x") vel.x *= -0.2;
-      else if (axis === "y") vel.y *= -0.2;
-      else vel.z *= -0.2;
-    }
     // the hero body rides ahead of the eye: nose-first flight rests the body
     // ON the wall with the camera holding back. Walls + ceiling only — floor
     // skimming and narrow furniture gaps stay flyable; skipped when the push
@@ -316,7 +229,7 @@ export function registerLogicSystems(world: NightWorld): void {
       const nx = bx < ROOM.minX + m ? ROOM.minX + m - bx : bx > ROOM.maxX - m ? ROOM.maxX - m - bx : 0;
       const nz = bz < ROOM.minZ + m ? ROOM.minZ + m - bz : bz > ROOM.maxZ - m ? ROOM.maxZ - m - bz : 0;
       const ny = pos.y + o.y > ROOM.height - m ? ROOM.height - m - (pos.y + o.y) : 0;
-      if (!SOLIDS.some((s) => pos.x + nx > s.minX && pos.x + nx < s.maxX && pos.y + ny > s.minY && pos.y + ny < s.maxY && pos.z + nz > s.minZ && pos.z + nz < s.maxZ)) {
+      if (!sweep(pos, { x: nx, y: ny, z: nz })) {
         pos.x += nx;
         pos.y += ny;
         pos.z += nz;

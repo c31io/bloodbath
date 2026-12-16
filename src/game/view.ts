@@ -4,7 +4,9 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { BEDROOM, ROOM, SOLIDS, type RoomObject } from "./bedroom.js";
+import { BEDROOM, ROOM, SILL, type RoomObject } from "./bedroom.js";
+import { sweep } from "./collision.js";
+import { collisionWireframe } from "./wireframe.js";
 import { windAt } from "./systems.js";
 import { loadProps } from "./props.js";
 import { HERO_BODY } from "./components.js";
@@ -126,6 +128,7 @@ export class GameView {
   private camera: THREE.PerspectiveCamera;
   private composer: EffectComposer;
   private worldGroup = new THREE.Group();
+  private collisionLines?: THREE.LineSegments;
   private glow = glowTexture();
   private glowBound = new Set<number>();
   private heatGlow: Array<{ id: number; strength: number; uniforms: Array<{ value: number }> }> = [];
@@ -256,8 +259,8 @@ export class GameView {
     this.box(0.1, R.h, R.z * 2, R.x, R.h / 2, 0, this.mat(0x2c2540));
     this.box(R.x * 2, R.h, 0.1, 0, R.h / 2, R.z, this.mat(0x2c2540));
 
-    // sill shelf for the windowsill plant model (its solid lives in SOLIDS, bedroom.ts)
-    this.box(1.1, 0.06, 0.32, 0, 1.38, -2.36, this.mat(0x35294a));
+    const { size, center } = SILL;
+    this.box(size.x, size.y, size.z, center.x, center.y, center.z, this.mat(0x35294a));
 
     // window dressing: lintel over the opening, cross muntins (the posts at
     // x ±0.8 are its jambs), a faint glass pane, and the night view outside
@@ -592,31 +595,20 @@ export class GameView {
     if (this.heroWingR) this.heroWingR.rotation.z = theta;
     if (this.heroWingL) this.heroWingL.rotation.z = -theta;
     if (mode === "fp" && m && vel) {
-      // keep the visible body out of geometry: march the eye -> body-tip
-      // segment against walls, ceiling, and furniture; retract the pivot
-      // along its offset (rescaling the model to hold apparent size) until
-      // the tip clears. Floor excluded: low skimming reads fine clipped.
-      const off = new THREE.Vector3(0, -HERO_BODY.down, -(HERO_BODY.fwd + HERO_BODY.reach));
-      const len = off.length();
-      const dir = off.applyQuaternion(this.camera.quaternion).normalize();
+      // Trace from the eye outwards so even a thin surface between the eye
+      // and the tip retracts the body. Extend smoothly, retract immediately.
+      const off = new THREE.Vector3(0, -HERO_BODY.down, -(HERO_BODY.fwd + HERO_BODY.reach))
+        .applyQuaternion(this.camera.quaternion);
       const cam = this.camera.position;
       const mg = HERO_BODY.margin;
-      let target = 0.12;
-      for (let s = 1; s >= 0.12; s -= 0.04) {
-        const px = cam.x + dir.x * len * s;
-        const py = cam.y + dir.y * len * s;
-        const pz = cam.z + dir.z * len * s;
-        const blocked =
-          px < ROOM.minX + mg || px > ROOM.maxX - mg ||
-          pz < ROOM.minZ + mg || pz > ROOM.maxZ - mg ||
-          py > ROOM.height - mg ||
-          SOLIDS.some((b) => px > b.minX - 0.02 && px < b.maxX + 0.02 && py > b.minY - 0.02 && py < b.maxY + 0.02 && pz > b.minZ - 0.02 && pz < b.maxZ + 0.02);
-        if (!blocked) {
-          target = s;
-          break;
-        }
-      }
-      this.heroF += (target - this.heroF) * Math.min(1, dt * 12);
+      let target = sweep(cam, off)?.time ?? 1;
+      if (off.x < 0) target = Math.min(target, (ROOM.minX + mg - cam.x) / off.x);
+      if (off.x > 0) target = Math.min(target, (ROOM.maxX - mg - cam.x) / off.x);
+      if (off.z < 0) target = Math.min(target, (ROOM.minZ + mg - cam.z) / off.z);
+      if (off.z > 0) target = Math.min(target, (ROOM.maxZ - mg - cam.z) / off.z);
+      if (off.y > 0) target = Math.min(target, (ROOM.height - mg - cam.y) / off.y);
+      target = Math.max(0.12, target);
+      this.heroF = Math.min(target, this.heroF + (target - this.heroF) * Math.min(1, dt * 12));
       const k = this.heroF;
       // body: bob and sway with the flap beat, pitch with vertical speed
       const bob = air * 0.006 * Math.sin(this.flapPhase * Math.PI + 1);
@@ -638,6 +630,15 @@ export class GameView {
       if (this.heroAbdomen) this.heroAbdomen.scale.setScalar(1);
     }
   }
+  /** Static across Nights and independent of Vision for a collision-only view. */
+  showCollision(visible: boolean): void {
+    if (visible && !this.collisionLines) {
+      this.collisionLines = collisionWireframe();
+      this.scene.add(this.collisionLines);
+    }
+    if (this.collisionLines) this.collisionLines.visible = visible;
+  }
+
   /** Entity id under normalized device coordinates, for the inspector. */
   raycastEntity(nx: number, ny: number): number | undefined {
     const ray = new THREE.Raycaster();

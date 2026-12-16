@@ -7,7 +7,8 @@ import {
   type Colony,
 } from "../domain/colony.js";
 import type { OffspringCard, SpotQuality, TraitId } from "../domain/types.js";
-import { BEDROOM, buildBedroom } from "./bedroom.js";
+import { BEDROOM } from "./bedroom.js";
+import { buildBedroom } from "./spawn.js";
 import { makePlume, type Mosquito, type Mods } from "./components.js";
 import { registerLogicSystems } from "./systems.js";
 import {

@@ -29,7 +29,9 @@ Dynasty Collapse ends the run at Population zero — Skills bank, SP persist, ge
 | `Space` | Ascend / take off |
 | `C` | Descend |
 | Left mouse | Land on a surface / sip Nectar / lay at an Egg Spot (hold on a Host to feed) |
-| `` ` `` | Dev instruments (sense channels, time dial, inspector) |
+| `` ` `` | Dev instruments (sense channels, collision wireframe, time dial, inspector) |
+
+Press `Esc` to release the pointer, then enable **collision wireframe** in Dev instruments to see the inflated flight boundaries. Uncheck **vision + world** to isolate the wireframe.
 
 ## Development
 
@@ -38,7 +40,10 @@ npm install
 npm run dev      # vite dev server
 npm test         # vitest
 npm run build    # typecheck + production build
+npm run colliders # rebuild Bedroom collision after changing GLBs or their rotations (requires Bun)
 ```
+
+Every model in `BEDROOM` gets low-poly collision fitted to its posed geometry. Commit the regenerated `src/game/hulls.json` with asset changes. Moving or resizing a model needs no rebuild. Flight allows 2.5 cm of clearance; landing holds 6 cm from the surface.
 
 Stack: TypeScript, [Three.js](https://threejs.org/), a small custom ECS (see [docs/adr/0001-threejs-typescript-custom-ecs.md](docs/adr/0001-threejs-typescript-custom-ecs.md)), zero backend. Domain glossary in [CONTEXT.md](CONTEXT.md).
 

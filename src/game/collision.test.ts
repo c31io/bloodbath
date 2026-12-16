@@ -4,7 +4,8 @@ import { startNight } from "./flow.js";
 import { hostOfKind, playerState, tickWorld, type NightInput, type NightWorld } from "./night.js";
 import { bodyOffset } from "./systems.js";
 import { HERO_BODY } from "./components.js";
-import { ROOM, SOLIDS } from "./bedroom.js";
+import { ROOM, SILL } from "./bedroom.js";
+import { insideSolid, move, sweep } from "./collision.js";
 
 const FAIR_RNG = () => 0.5;
 
@@ -23,10 +24,53 @@ function input(overrides: Partial<NightInput> = {}): NightInput {
   };
 }
 
-const insideAnySolid = (p: { x: number; y: number; z: number }): boolean =>
-  SOLIDS.some((s) => p.x > s.minX && p.x < s.maxX && p.y > s.minY && p.y < s.maxY && p.z > s.minZ && p.z < s.maxZ);
-
 describe("solid furniture", () => {
+  it("inflates the sill once and stops a fast descent even when both endpoints are clear", () => {
+    const pos = { x: 0.4, y: 1.6, z: -2.3 };
+    const vel = { x: 0, y: -8, z: 0 };
+    const top = SILL.center.y + SILL.size.y / 2;
+    move(pos, vel, 0.05);
+    expect(pos.y).toBeGreaterThanOrEqual(top + 0.025 - 1e-6);
+    expect(pos.y).toBeLessThan(1.5);
+    expect(vel.y).toBeGreaterThan(0);
+    expect(insideSolid(pos)).toBe(false);
+    expect(sweep({ x: 0.4, y: 1.6, z: -2.3 }, { x: 0, y: -0.4, z: 0 })?.time)
+      .toBeCloseTo((1.6 - top - 0.025) / 0.4);
+  });
+
+  it("follows a bevel instead of blocking the empty corner of an inflated box", () => {
+    const edge = sweep({ x: 0.4, y: 1.51, z: -2.1 }, { x: 0, y: -0.2, z: -0.2 });
+    expect(edge?.time).toBeCloseTo((0.1 - 0.025 / Math.sqrt(2)) / 0.2, 5);
+    expect(edge?.normal.y).toBeCloseTo(Math.SQRT1_2);
+    expect(edge?.normal.z).toBeCloseTo(Math.SQRT1_2);
+  });
+
+  it("lands beneath the bed instead of reaching the Host through the mattress", () => {
+    const world = startNight(newColony(), FOUNDER_CARD, {
+      rng: FAIR_RNG, input: input({ interactPressed: true }),
+    });
+    const p = playerState(world)!;
+    Object.assign(p.pos, { x: 2.2, y: 0.05, z: 0.4 });
+    tickWorld(world, 1 / 60);
+    expect(p.mosquito.landedOn).not.toBeNull();
+    expect(p.mosquito.landedOn).not.toBe(hostOfKind(world, "human"));
+    expect(p.pos.y).toBeLessThan(0.1);
+    expect(insideSolid(p.pos)).toBe(false);
+  });
+
+  it("clears the empty space beside the cat's tail but stops at the tail itself", () => {
+    const delta = { x: 0, y: 0, z: 0.25 };
+    expect(sweep({ x: -1.4, y: 0.4, z: 1.1 }, delta)).toBeNull();
+    expect(sweep({ x: -1.5, y: 0.4, z: 1.1 }, delta)?.time).toBeLessThan(0.5);
+  });
+
+  it("slides along the inflated sill instead of snagging on its face", () => {
+    const pos = { x: 0.3, y: 1.435, z: -2.3 };
+    move(pos, { x: 1, y: 0, z: 0 }, 0.1);
+    expect(pos.x).toBeCloseTo(0.4);
+    expect(pos.y).toBeCloseTo(1.435);
+  });
+
   it("stops free flight at the desk's east face", () => {
     const world: NightWorld = startNight(newColony(), FOUNDER_CARD, {
       rng: FAIR_RNG,
@@ -46,10 +90,22 @@ describe("solid furniture", () => {
   it("pushes a player out through the least-penetrated face, so surfaces hold", () => {
     const world: NightWorld = startNight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
     const p = playerState(world)!;
-    Object.assign(p.pos, { x: 2.55, y: 0.73, z: -1.5 }); // just inside the nightstand's top, clear of the lamp
+    Object.assign(p.pos, { x: 2.35, y: 0.73, z: -1.7 }); // exposed nightstand top, clear of the vase and lamp
     tickWorld(world, 1 / 60);
-    expect(insideAnySolid(p.pos)).toBe(false); // freed
+    expect(insideSolid(p.pos)).toBe(false); // freed
     expect(p.pos.y).toBeGreaterThan(0.73); // upward, through the top — not sideways
+  });
+
+  it("escapes the overlapping vase base and nightstand without being pushed back in", () => {
+    const pos = { x: 2.55, y: 0.73, z: -1.5 };
+    const vel = { x: 0, y: 0, z: 0 };
+    expect(insideSolid(pos)).toBe(true);
+    move(pos, vel, 1 / 60);
+    expect(insideSolid(pos)).toBe(false);
+    expect(Math.hypot(pos.x - 2.55, pos.y - 0.73, pos.z + 1.5)).toBeLessThan(0.08);
+    const freed = { ...pos };
+    move(pos, vel, 1 / 60);
+    expect(pos).toEqual(freed);
   });
 
   it("keeps the sleeper landable: a player hovering above him still lands", () => {
@@ -75,7 +131,7 @@ describe("solid furniture", () => {
     tickWorld(world, 1 / 60);
     expect(p.mosquito.landedOn).toBe(hostOfKind(world, "human"));
     tickWorld(world, 1 / 60);
-    expect(insideAnySolid(p.pos)).toBe(false);
+    expect(insideSolid(p.pos)).toBe(false);
     expect(p.pos.x).toBeCloseTo(1.38, 2);
   });
 
@@ -92,7 +148,7 @@ describe("solid furniture", () => {
     expect(world.get(p.mosquito.landedOn!, "host")).toBeUndefined();
     tickWorld(world, 1 / 60);
     expect(p.pos.y).toBeCloseTo(0.69, 2);
-    expect(insideAnySolid(p.pos)).toBe(false);
+    expect(insideSolid(p.pos)).toBe(false);
     expect(p.mosquito.feeding).toBe(false);
     world.res.input.spacePressed = true;
     tickWorld(world, 1 / 60);
@@ -111,7 +167,7 @@ describe("solid furniture", () => {
     tickWorld(world, 1 / 60);
     expect(p.mosquito.landedOn).toBe(hostOfKind(world, "human"));
     tickWorld(world, 1 / 60);
-    expect(insideAnySolid(p.pos)).toBe(false);
+    expect(insideSolid(p.pos)).toBe(false);
   });
 
   it("clamps a wall-adjacent perch back inside the room shell", () => {
@@ -123,7 +179,7 @@ describe("solid furniture", () => {
     p.mosquito.perch.z = 0;
     tickWorld(world, 1 / 60); // landed tick applies the perch, then clamps
     expect(p.pos.x).toBeCloseTo(ROOM.maxX - 0.06, 5); // eye held off the east wall
-    expect(insideAnySolid(p.pos)).toBe(false);
+    expect(insideSolid(p.pos)).toBe(false);
   });
   it("perches where you touch down — on the body surface, not at the anchor", () => {
     const world: NightWorld = startNight(newColony(), FOUNDER_CARD, {
@@ -136,9 +192,10 @@ describe("solid furniture", () => {
     tickWorld(world, 1 / 60); // land: perch recorded from the touch point
     tickWorld(world, 1 / 60); // landed tick: pos moves onto the perch
     expect(p.mosquito.landedOn).toBe(hostOfKind(world, "cat"));
-    expect(p.pos.z).toBeCloseTo(1.83, 5); // body face 1.77 + 0.06 standoff — never the anchor z 1.5
-    expect(p.pos.y).toBeCloseTo(0.3, 5); // stayed at the touched-down height
-    expect(insideAnySolid(p.pos)).toBe(false); // and never inside the mesh
+    expect(p.pos.z).toBeGreaterThan(1.75); // on the near side, not at the anchor
+    expect(p.pos.z).toBeLessThan(1.9);
+    expect(p.pos.y).toBeGreaterThan(0.2); // above the feet
+    expect(insideSolid(p.pos)).toBe(false);
   });
 
   it("frees a player who ends up inside a floor-standing box", () => {
@@ -148,7 +205,7 @@ describe("solid furniture", () => {
     // clamp keeps y above it), so the push-out must go sideways
     Object.assign(p.pos, { x: -2.6, y: 0.1, z: -2.0 });
     tickWorld(world, 1 / 60);
-    expect(insideAnySolid(p.pos)).toBe(false);
+    expect(insideSolid(p.pos)).toBe(false);
   });
 
   it("lets a player fly under the desk, through where its bounding box lies", () => {
@@ -192,6 +249,6 @@ describe("solid furniture", () => {
     const tip = bodyOffset(0, 0);
     expect(p.pos.z + tip.z).toBeCloseTo(ROOM.minZ + HERO_BODY.margin, 5); // nose rests on the wall surface
     expect(p.pos.z).toBeGreaterThan(ROOM.minZ + 0.05); // the eye never crosses the shell
-    expect(insideAnySolid(p.pos)).toBe(false);
+    expect(insideSolid(p.pos)).toBe(false);
   });
 });

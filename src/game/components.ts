@@ -27,6 +27,9 @@ export interface Mosquito extends Mods {
   landedOn: number | null;
   /** attach offset from the landed entity's pos, at the touched surface */
   perch: Pos;
+  perchNormal: Pos;
+  /** Seconds of protection while clearing a Host on takeoff. */
+  escapeTime: number;
   feeding: boolean;
   alive: boolean;
   yaw: number;
@@ -42,6 +45,7 @@ export interface Host {
 
 export interface Hot {
   strength: number;
+  body: string;
 }
 
 export interface EggSpotC {
@@ -58,6 +62,8 @@ export interface Fan {
   strength: number;
   angle: number;
   angularSpeed: number;
+  /** Packed world-space points carried by the fan. */
+  dust: Float32Array;
 }
 
 export interface FemalePath {
@@ -78,12 +84,18 @@ export interface Plume {
 
 export function makePlume(origin: Pos, strength: number): Plume {
   const positions = new Float32Array(PLUME_COUNT * 3);
+  const vel = new Float32Array(positions.length);
+  const life = new Float32Array(PLUME_COUNT);
+  // Start with a continuous trail instead of releasing a single dense cloud.
   for (let i = 0; i < PLUME_COUNT; i++) {
-    positions[i * 3] = origin.x;
-    positions[i * 3 + 1] = -10; // parked below the floor until the first respawn
-    positions[i * 3 + 2] = origin.z;
+    const age = 5 * i / PLUME_COUNT;
+    life[i] = 5 - age;
+    vel[i * 3 + 1] = 0.19;
+    positions[i * 3] = origin.x + age * 0.06 + Math.sin(age * 4) * 0.055;
+    positions[i * 3 + 1] = origin.y + 0.05 + age * 0.19;
+    positions[i * 3 + 2] = origin.z + age * 0.02 + Math.cos(age * 4) * 0.055;
   }
-  return { strength, positions, vel: new Float32Array(PLUME_COUNT * 3), life: new Float32Array(PLUME_COUNT) };
+  return { strength, positions, vel, life };
 }
 
 /** Every named data bag the Bedroom and Night spawn, for debug inspection. */

@@ -41,13 +41,15 @@ export function insideSolid(p: Pos): boolean {
 
 /** Clip the entire displacement against each convex part, not just the tip.
  * A segment parallel to a touching plane can slide along it. */
-export function sweep(start: Pos, delta: Pos): { time: number; normal: Pos } | null {
+export function sweep(start: Pos, delta: Pos, surface?: Collider): { time: number; normal: Pos } | null {
+  // An aimed landing uses the model surface, not the inflated flight boundary.
+  const inset = surface ? CLEARANCE : 0;
   let time = 1, normal: Pos | undefined;
-  hull: for (const h of SOLIDS) {
+  hull: for (const h of surface?.hulls ?? SOLIDS) {
     let enter = -Infinity, leave = time, face = 0;
     for (let i = 0; i < h.length; i++) {
       const n = NORMALS[i]!;
-      const gap = h[i]! - dot(start, n);
+      const gap = h[i]! - inset - dot(start, n);
       const speed = dot(delta, n);
       if (speed < -EPS) {
         const t = Math.abs(gap) <= EPS ? 0 : gap / speed;
@@ -111,6 +113,7 @@ export function move(pos: Pos, vel: Pos, dt: number): void {
   pos.y = Math.max(0.03, Math.min(ROOM.height - 0.05, pos.y));
   pos.z = Math.max(ROOM.minZ + 0.05, Math.min(ROOM.maxZ - 0.05, pos.z));
   if (insideSolid(pos)) escape(pos);
+  if (dt === 0) return;
   const delta = { x: 0, y: 0, z: 0 };
   for (let i = 0; i < 3; i++) {
     delta.x = Math.max(ROOM.minX + 0.05 - pos.x, Math.min(ROOM.maxX - 0.05 - pos.x, vel.x * dt));
@@ -136,9 +139,22 @@ export function move(pos: Pos, vel: Pos, dt: number): void {
   }
 }
 
+/** Prefer a reachable contact on the chosen object straight ahead. Aiming
+ * across a thin edge must not move the eye through an intervening solid. */
+export function aimedPerch(collider: Collider, pos: Pos, ray: Pos) {
+  const contact = sweep(pos, ray, collider);
+  if (!contact) return null;
+  const { normal, time } = contact;
+  const point = { x: pos.x + ray.x * time, y: pos.y + ray.y * time, z: pos.z + ray.z * time };
+  const eye = { x: point.x + normal.x * PERCH, y: point.y + normal.y * PERCH, z: point.z + normal.z * PERCH };
+  if (!inBounds(eye, PERCH) || insideSolid(eye)) return null;
+  if (sweep(pos, { x: eye.x - pos.x, y: eye.y - pos.y, z: eye.z - pos.z })) return null;
+  return { normal, point, eye };
+}
+
 /** Project onto the uninflated mesh so inflation never adds to landing range
  * or perch height. A corner can require projections onto several planes. */
-export function nearestPerch(collider: Collider, pos: Pos, range: number): { point: Pos; distance: number } | null {
+export function nearestPerch(collider: Collider, pos: Pos, range: number) {
   let nearest = null;
   const q = { ...pos };
   hull: for (const h of collider.hulls) {
@@ -164,9 +180,10 @@ export function nearestPerch(collider: Collider, pos: Pos, range: number): { poi
     if (distance >= range || distance < EPS) continue;
     const k = PERCH / distance - 1;
     const delta = { x: x * k, y: y * k, z: z * k };
-    const point = { x: pos.x + delta.x, y: pos.y + delta.y, z: pos.z + delta.z };
-    if (!inBounds(point, PERCH) || insideSolid(point) || sweep(pos, delta)) continue;
-    nearest = { point, distance };
+    const eye = { x: pos.x + delta.x, y: pos.y + delta.y, z: pos.z + delta.z };
+    if (!inBounds(eye, PERCH) || insideSolid(eye) || sweep(pos, delta)) continue;
+    const normal = { x: x / distance, y: y / distance, z: z / distance };
+    nearest = { eye, point: { ...q }, normal, distance };
     range = distance;
   }
   return nearest;

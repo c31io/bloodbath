@@ -37,6 +37,11 @@ const SPECIES = [
 
 const TRAIT_IDS = Object.keys(TRAITS) as TraitId[];
 
+/** Current Offspring choices, shared by the live gauge and the final Brood. */
+export function broodSize(blood: number): number {
+  return Math.min(BROOD_MAX, Math.max(1, 1 + Math.floor(blood / BLOOD_PER_CARD)));
+}
+
 export interface BroodParams {
   blood: number;
   ceiling: Rarity;
@@ -49,7 +54,7 @@ export interface BroodParams {
  * Rarity never exceeds the Egg Spot ceiling; non-plain cards carry one trait.
  */
 export function drawBrood({ blood, ceiling, rng }: BroodParams): OffspringCard[] {
-  const n = Math.min(BROOD_MAX, Math.max(1, 1 + Math.floor(blood / BLOOD_PER_CARD)));
+  const n = broodSize(blood);
   const cards: OffspringCard[] = [];
   for (let i = 0; i < n; i++) {
     const roll = rng();

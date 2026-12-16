@@ -7,7 +7,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BEDROOM, ROOM, SILL, type RoomObject } from "./bedroom.js";
 import { sweep } from "./collision.js";
 import { collisionWireframe } from "./wireframe.js";
-import { windAt } from "./systems.js";
+import { ActionMark, HeatBody, Water, motes } from "./effects.js";
 import { loadProps } from "./props.js";
 import { HERO_BODY } from "./components.js";
 import type { EggSpotC, Fan, Host, Hot, Mosquito, Plume, Pos } from "./components.js";
@@ -20,7 +20,7 @@ export interface SenseChannels {
   co2: boolean;
 }
 
-/** Radial glow texture shared by Heat sprites, CO2 points, and the female mote. */
+/** Radial glow for the female mote. */
 function glowTexture(): THREE.Texture {
   const c = document.createElement("canvas");
   c.width = 64;
@@ -114,13 +114,16 @@ function nightViewTexture(): THREE.Texture {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
-interface PlumeView {
-  points: THREE.Points;
-  source: number;
+
+interface HotView {
+  file: string;
+  pos: Pos;
+  hot: Hot;
+  host?: Host;
+  body?: HeatBody;
 }
 
 const HEAT_RANGE = 3.2;
-const SPOT_REVEAL = 2.6;
 
 export class GameView {
   readonly scene = new THREE.Scene();
@@ -130,18 +133,22 @@ export class GameView {
   private worldGroup = new THREE.Group();
   private collisionLines?: THREE.LineSegments;
   private glow = glowTexture();
-  private glowBound = new Set<number>();
-  private heatGlow: Array<{ id: number; strength: number; uniforms: Array<{ value: number }> }> = [];
-  private glowMats: THREE.Material[] = [];
+  private mark = new ActionMark();
+  private heatGroup = new THREE.Group();
+  private bodies = new Map<string, HeatBody>();
+  private hot: HotView[] = [];
   private co2Group = new THREE.Group();
-  private plumes: PlumeView[] = [];
+  private viewport = new THREE.Vector2();
+  private plumes: THREE.BufferAttribute[] = [];
+  private dust: THREE.BufferAttribute[] = [];
   private nightGroup = new THREE.Group();
   private propsGroup = new THREE.Group();
-  private propReady = false;
+  private props = new Map<string, THREE.Object3D>();
   private fallbacks: THREE.Object3D[] = [];
-  private spotRings = new Map<number, THREE.Mesh>();
-  private fanBlades: THREE.Group | null = null;
-  private femaleMote: THREE.Sprite | null = null;
+  private waters: Water[] = [];
+  private fanBlades?: THREE.Group;
+  private fan?: Fan;
+  private femaleMote?: { sprite: THREE.Sprite; pos: Pos };
   private idleAngle = 0;
   private clock = new THREE.Clock();
   // The hero: the player's own mosquito body. A camera child in play (the
@@ -155,6 +162,7 @@ export class GameView {
   /** eased pivot-retraction factor: 1 = full body offset, <1 = pulled in
    *  against nearby geometry (model rescaled to hold apparent size) */
   private heroF = 1;
+  private heroOffset = new THREE.Vector3();
   private heroMode: "menu" | "fp" | null = null;
   private heroAir = 1; // 1 flying, 0 landed
   private flapPhase = 0;
@@ -163,7 +171,8 @@ export class GameView {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.setSize(innerWidth, innerHeight);
 
-    this.camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.02, 40);
+    // The landing mark and retracted body must both fit at 25 mm clearance.
+    this.camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.004, 40);
     // The hero model rides the camera: it must be in the scene graph for
     // camera children to render.
     this.scene.add(this.camera);
@@ -186,19 +195,22 @@ export class GameView {
     // The target must be DRAWING-BUFFER sized: EffectComposer never resizes a
     // custom target on its own, and a CSS-sized one renders the whole frame at
     // 1x and upscales - big pixels on every DPR>1 screen until a resize fires.
-    const buf = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const buf = this.renderer.getDrawingBufferSize(this.viewport);
     this.composer = new EffectComposer(
       this.renderer,
       new THREE.WebGLRenderTarget(buf.x, buf.y, { samples: 4, type: THREE.HalfFloatType }),
     );
-    this.scene.add(this.worldGroup, this.co2Group);
-    this.worldGroup.add(this.propsGroup, this.nightGroup);
+    this.scene.add(this.worldGroup, this.heatGroup, this.co2Group);
+    this.worldGroup.add(this.propsGroup, this.nightGroup, this.mark.mesh);
 
     this.buildRoom();
     this.buildLights();
     void loadProps(this.propsGroup).then(() => {
-      this.propReady = true;
+      for (const wrapper of this.propsGroup.children) {
+        if (wrapper.userData.file) this.props.set(wrapper.userData.file, wrapper);
+      }
       for (const mesh of this.fallbacks) mesh.visible = false;
+      this.bindProps();
     });
 
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -211,6 +223,7 @@ export class GameView {
       this.camera.aspect = innerWidth / innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(innerWidth, innerHeight);
+      this.renderer.getDrawingBufferSize(this.viewport);
       this.composer.setSize(innerWidth, innerHeight);
     });
   }
@@ -302,86 +315,72 @@ export class GameView {
     this.worldGroup.add(fanGroup);
   }
 
-  /** Drop every per-Night mesh: binding twice must not double the scene. */
+  /** Drop every per-Night mesh. Loaded models and their shaders are shared
+   * across Nights, but no pose or Heat should carry into the menu. */
   private clearNight(): void {
-    this.nightGroup.clear();
-    // co2Group holds only per-Night objects: plume points and the female mote.
-    // Detach and dispose them or old sessions ghost on as frozen trails.
-    for (const c of this.co2Group.children) {
-      const o = c as THREE.Points | THREE.Sprite;
-      if ((o as THREE.Points).isPoints) o.geometry.dispose(); // Sprite shares a module-level geometry
-      (o.material as THREE.Material).dispose();
+    for (const group of [this.nightGroup, this.co2Group]) {
+      for (const child of group.children) {
+        const o = child as THREE.Mesh | THREE.Points | THREE.Sprite;
+        if (!(o as THREE.Sprite).isSprite) o.geometry.dispose(); // sprites share geometry
+        (o.material as THREE.Material).dispose();
+      }
+      group.clear();
     }
-    this.co2Group.clear();
-    this.fallbacks = [];
-    this.glowBound.clear();
-    this.spotRings.clear();
-    this.plumes = [];
-    this.femaleMote = null;
-    for (const m of this.glowMats) m.dispose();
-    this.glowMats = [];
-    this.heatGlow = [];
+    for (const body of this.bodies.values()) body.update(0, true, null);
+    this.mark.mesh.visible = false;
+    this.fallbacks.length = this.hot.length = this.waters.length = 0;
+    this.plumes.length = this.dust.length = 0;
+    this.fan = undefined;
+    this.femaleMote = undefined;
+    this.heroF = this.heroAir = 1;
   }
 
-  /** Model replaces it once loaded; until then the primitive stays visible. */
-  private fallback(mesh: THREE.Object3D): THREE.Object3D {
-    mesh.visible = !this.propReady;
+  private fallback(mesh: THREE.Mesh): THREE.Mesh {
     this.fallbacks.push(mesh);
     return mesh;
   }
 
-  /** Hot entity -> which model glows: the body-carrying BEDROOM row at this anchor. */
-  private bodyFor(pos: Pos): string | undefined {
+  private rowFor(pos: Pos): RoomObject | undefined {
     for (const row of Object.values(BEDROOM) as RoomObject[]) {
-      if (Math.hypot(row.anchor.x - pos.x, row.anchor.y - pos.y, row.anchor.z - pos.z) < 0.01) return row.body;
+      if (Math.hypot(row.anchor.x - pos.x, row.anchor.y - pos.y, row.anchor.z - pos.z) < 0.01) return row;
     }
     return undefined;
   }
 
-  /** Model-wide Heat: clone the body model's materials and add a fresnel warm
-   *  glow to their emissive (edges burn hottest). sync drives uHeat by the same
-   *  proximity falloff that drove the old sprite beacons. */
-  private bindGlow(id: number, file: string, strength: number, color: THREE.Color): void {
-    if (this.glowBound.has(id)) return; // hosts carry "hot" too; bind once
-    this.glowBound.add(id);
-    const uniforms: Array<{ value: number }> = [];
-    for (const wrapper of this.propsGroup.children) {
-      if (wrapper.userData.file !== file) continue;
-      wrapper.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
-        const uHeat = { value: 0 };
-        mat.onBeforeCompile = (shader) => {
-          shader.uniforms.uHeat = uHeat;
-          shader.uniforms.uHeatColor = { value: color };
-          shader.fragmentShader = shader.fragmentShader
-            .replace("#include <common>", "#include <common>\nuniform float uHeat;\nuniform vec3 uHeatColor;")
-            .replace(
-              "#include <emissivemap_fragment>",
-              [
-                "#include <emissivemap_fragment>",
-                "#ifndef FLAT_SHADED",
-                "  float heatRim = pow(1.0 - saturate(dot(normalize(vNormal), normalize(vViewPosition))), 2.0);",
-                "  totalEmissiveRadiance += uHeatColor * uHeat * (0.25 + 1.5 * heatRim);",
-                "#endif",
-              ].join("\n"),
-            );
-        };
-        mesh.material = mat;
-        this.glowMats.push(mat);
-        uniforms.push(uHeat);
-      });
+  /** Either the models or the Night can arrive first. Only bind the latest
+   * Night and keep a single shader and rest pose per loaded model. */
+  private bindProps(): void {
+    for (const fx of this.hot) {
+      let body = this.bodies.get(fx.file);
+      if (!body) {
+        const model = this.props.get(fx.file)!;
+        this.heatGroup.add(model); // Heat can be isolated from Vision
+        body = new HeatBody(model, fx.host?.kind);
+        this.bodies.set(fx.file, body);
+      }
+      fx.body = body;
     }
-    if (uniforms.length > 0) this.heatGlow.push({ id, strength, uniforms });
+    for (const water of this.waters) {
+      if (water.file) water.fit(this.props.get(water.file)!);
+    }
   }
 
-  /** Bind live ECS entities to view meshes: hosts, hot decoys, spots, plants, plumes, female. */
+  /** Bind live ECS entities to view meshes: Hosts, Heat, Egg Spots, Nectar, airflow, CO2 and the female. */
   bindWorld(world: NightWorld): void {
     this.clearNight();
-    for (const id of world.query("host")) {
-      const host = world.get<Host>(id, "host")!;
+    for (const id of world.query("hot")) {
       const pos = world.get<Pos>(id, "pos")!;
+      const host = world.get<Host>(id, "host");
+      const hot = world.get<Hot>(id, "hot")!;
+      this.hot.push({ file: hot.body, pos, host, hot });
+      if (this.props.size) continue;
+      if (!host) {
+        const prop = this.fallback(new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), this.mat(0xffb060, { emissive: 0xffb060, ei: 1.6 })));
+        prop.position.copy(pos);
+        prop.userData.entity = id;
+        this.nightGroup.add(prop);
+        continue;
+      }
       if (host.kind === "human") {
         const body = this.fallback(new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.9, 4, 8), this.mat(0xb98d7a, { rough: 0.8 })));
         body.rotation.z = Math.PI / 2;
@@ -409,44 +408,19 @@ export class GameView {
         }
       }
 
-      const warm = host.kind === "human" ? new THREE.Color(1, 0.55, 0.25) : new THREE.Color(1, 0.4, 0.15);
-      const bodyFile = this.bodyFor(pos);
-      if (bodyFile) this.bindGlow(id, bodyFile, host.kind === "human" ? 0.9 : 0.7, warm);
     }
 
-    for (const id of world.query("hot")) {
-      if (this.glowBound.has(id)) continue; // host loop already bound it
-      const pos = world.get<Pos>(id, "pos")!;
-      const bodyFile = this.bodyFor(pos);
-      if (bodyFile) this.bindGlow(id, bodyFile, world.get<Hot>(id, "hot")!.strength, new THREE.Color(1, 0.42, 0.1));
-      const prop = this.fallback(new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), this.mat(0xffb060, { emissive: 0xffb060, ei: 1.6 })));
-      prop.position.set(pos.x, pos.y, pos.z);
-      prop.userData.entity = id;
-      this.nightGroup.add(prop);
-    }
-
-    const spotColor: Record<string, number> = { plain: 0x5a6a8a, ember: 0xd87a30, royal: 0x9a5ae0 };
     for (const id of world.query("eggSpot")) {
       const spot = world.get<EggSpotC>(id, "eggSpot")!;
       const pos = world.get<Pos>(id, "pos")!;
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.14, 0.012, 8, 24),
-        new THREE.MeshBasicMaterial({
-          color: spotColor[spot.quality]!,
-          blending: THREE.AdditiveBlending,
-          transparent: true,
-          opacity: 0,
-          depthWrite: false,
-        }),
-      );
-      ring.position.set(pos.x, pos.y + 0.02, pos.z);
-      ring.rotation.x = Math.PI / 2;
-      ring.userData.entity = id;
-      this.nightGroup.add(ring);
-      this.spotRings.set(id, ring);
+      const water = new Water(spot, pos, this.rowFor(pos)?.model?.file);
+      water.mesh.userData.entity = id;
+      this.nightGroup.add(water.mesh);
+      this.waters.push(water);
     }
 
-    for (const id of world.query("plant")) {
+    if (this.props.size) this.bindProps();
+    else for (const id of world.query("plant")) {
       const pos = world.get<Pos>(id, "pos")!;
       const pot = this.fallback(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.16, 10), this.mat(0x7a4a3a)));
       pot.position.set(pos.x, pos.y - 0.08, pos.z);
@@ -466,31 +440,22 @@ export class GameView {
     const gain = playerState(world)?.mosquito.senseMod ?? 1;
     for (const id of world.query("plume")) {
       const plume = world.get<Plume>(id, "plume")!;
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.BufferAttribute(plume.positions, 3));
-      const points = new THREE.Points(
-        geo,
-        new THREE.PointsMaterial({
-          color: 0x7fd8c8,
-          size: 0.045,
-          map: this.glow,
-          blending: THREE.AdditiveBlending,
-          transparent: true,
-          opacity: 0.5 * gain,
-          depthWrite: false,
-        }),
-      );
-      // Particles integrate in place from a parked array (y -10 until the
-      // first respawn), so the bounding sphere Three computes on first render
-      // is a tiny bubble below the floor — never in the frustum. Never cull.
-      points.frustumCulled = false;
+      const { points, attributes } = motes(plume.positions, this.viewport, plume, gain);
       this.co2Group.add(points);
-      this.plumes.push({ points, source: id });
+      this.plumes.push(...attributes);
+    }
+
+    const fanId = world.query("fan")[0];
+    if (fanId !== undefined) {
+      this.fan = world.get<Fan>(fanId, "fan")!;
+      const { points, attributes } = motes(this.fan.dust, this.viewport);
+      this.nightGroup.add(points);
+      this.dust.push(...attributes);
     }
 
     const female = world.query("femalePath")[0];
     if (female !== undefined) {
-      this.femaleMote = new THREE.Sprite(
+      const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: this.glow,
           color: 0xbfe8ff,
@@ -500,8 +465,9 @@ export class GameView {
           opacity: 0.9,
         }),
       );
-      this.femaleMote.scale.setScalar(0.09);
-      this.co2Group.add(this.femaleMote);
+      sprite.scale.setScalar(0.09);
+      this.co2Group.add(sprite);
+      this.femaleMote = { sprite, pos: world.get<Pos>(female, "pos")! };
     }
   }
 
@@ -510,48 +476,42 @@ export class GameView {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     const t = performance.now() / 1000;
     const ref = world ? playerState(world) : null;
+    const wireOnly = !channels.world && this.collisionLines?.visible;
+    this.worldGroup.visible = this.heroPivot.visible = channels.world;
+    this.heatGroup.visible = channels.world || (!!ref && channels.heat && !wireOnly);
+    this.co2Group.visible = !!ref && channels.co2 && !wireOnly;
     if (ref && world) {
-      const m = ref.mosquito;
-      const p = ref.pos;
-      this.camera.quaternion.setFromEuler(new THREE.Euler(m.pitch, m.yaw, m.roll, "YXZ"));
-      this.camera.position.set(p.x, p.y, p.z);
+      const { mosquito: m, pos: p } = ref;
+      this.camera.rotation.set(m.pitch, m.yaw, m.roll, "YXZ");
+      this.camera.position.copy(p);
+      const action = world.res.night.action;
+      this.mark.update(action, this.camera, t);
 
-      // model-wide heat: the fresnel glow on the body meshes themselves
-      for (const fx of this.heatGlow) {
-        const hp = world.get<Pos>(fx.id, "pos");
-        if (!hp) continue;
-        const d = Math.hypot(hp.x - p.x, hp.y - p.y, hp.z - p.z);
-        const v = channels.heat ? Math.max(0, 1 - d / HEAT_RANGE) * fx.strength * (0.75 + 0.25 * Math.sin(t * 2.4)) : 0;
-        for (const u of fx.uniforms) u.value = v;
+      const pulse = 0.88 + 0.12 * Math.sin(t * 2.4);
+      for (const fx of this.hot) {
+        if (!fx.body) continue;
+        const d = this.camera.position.distanceTo(fx.pos);
+        const heat = channels.heat ? Math.max(0, 1 - d / HEAT_RANGE) * fx.hot.strength * pulse : 0;
+        fx.body.update(heat, channels.world, fx.host?.state.swatIn ?? null);
       }
 
-      for (const [id, ring] of this.spotRings) {
-        const sp = world.get<Pos>(id, "pos")!;
-        const used = world.get<EggSpotC>(id, "eggSpot")!.used;
-        const d = Math.hypot(sp.x - p.x, sp.y - p.y, sp.z - p.z);
-        const mat = ring.material as THREE.MeshBasicMaterial;
-        mat.opacity = used ? 0.05 : Math.max(0, 1 - d / SPOT_REVEAL) * (0.5 + Math.sin(t * 2.2) * 0.25);
+      if (channels.world) {
+        for (const water of this.waters) {
+          water.update(this.camera.position.distanceTo(water.pos), t, action?.id === water.mesh.userData.entity);
+        }
+        for (const attr of this.dust) attr.needsUpdate = true;
       }
 
-      // the plumes system advances the arrays; the view only re-uploads them
-      for (const plume of this.plumes) {
-        plume.points.geometry.getAttribute("position").needsUpdate = true;
+      // Only the ECS advances the fields. Upload in place when visible.
+      if (this.co2Group.visible) {
+        for (const attr of this.plumes) attr.needsUpdate = true;
+        if (this.femaleMote) this.femaleMote.sprite.position.copy(this.femaleMote.pos);
       }
 
-      const female = world.query("femalePath")[0];
-      if (female !== undefined && this.femaleMote) {
-        const fp = world.get<Pos>(female, "pos")!;
-        this.femaleMote.position.set(fp.x, fp.y, fp.z);
-      }
-
-      const fanId = world.query("fan")[0];
-      if (fanId !== undefined && this.fanBlades) {
-        this.fanBlades.rotation.y = world.get<Fan>(fanId, "fan")!.angle;
-      }
-
-      const vel = world.get<Pos>(ref.player, "vel")!;
-      this.updateHero(dt, t, world, m, vel);
+      if (this.fan && this.fanBlades) this.fanBlades.rotation.y = this.fan.angle;
+      this.updateHero(dt, t, world, m, ref.vel);
     } else {
+      if (this.hot.length) this.clearNight();
       this.idleAngle += dt * 0.12;
       this.camera.position.set(Math.cos(this.idleAngle) * 1.6, 1.6 + Math.sin(this.idleAngle * 0.7) * 0.3, Math.sin(this.idleAngle) * 1.4);
       this.camera.lookAt(0.8, 0.9, 0);
@@ -559,8 +519,6 @@ export class GameView {
       this.updateHero(dt, t, null, null, null);
     }
 
-    this.worldGroup.visible = channels.world;
-    this.co2Group.visible = channels.co2;
     this.composer.render();
   }
 
@@ -597,7 +555,7 @@ export class GameView {
     if (mode === "fp" && m && vel) {
       // Trace from the eye outwards so even a thin surface between the eye
       // and the tip retracts the body. Extend smoothly, retract immediately.
-      const off = new THREE.Vector3(0, -HERO_BODY.down, -(HERO_BODY.fwd + HERO_BODY.reach))
+      const off = this.heroOffset.set(0, -HERO_BODY.down, -(HERO_BODY.fwd + HERO_BODY.reach))
         .applyQuaternion(this.camera.quaternion);
       const cam = this.camera.position;
       const mg = HERO_BODY.margin;
@@ -607,14 +565,14 @@ export class GameView {
       if (off.z < 0) target = Math.min(target, (ROOM.minZ + mg - cam.z) / off.z);
       if (off.z > 0) target = Math.min(target, (ROOM.maxZ - mg - cam.z) / off.z);
       if (off.y > 0) target = Math.min(target, (ROOM.height - mg - cam.y) / off.y);
-      target = Math.max(0.12, target);
+      target = Math.max(0.04, target);
       this.heroF = Math.min(target, this.heroF + (target - this.heroF) * Math.min(1, dt * 12));
       const k = this.heroF;
       // body: bob and sway with the flap beat, pitch with vertical speed
       const bob = air * 0.006 * Math.sin(this.flapPhase * Math.PI + 1);
-      this.heroPivot.position.set(0, -HERO_BODY.down * k - 0.025 * (1 - air) + bob, -HERO_BODY.fwd * k);
+      this.heroPivot.position.set(0, (-HERO_BODY.down - 0.025 * (1 - air) + bob) * k, -HERO_BODY.fwd * k);
       this.heroPivot.rotation.set(0, 0, 0);
-      this.heroModel.scale.setScalar(0.2 * k);
+      this.heroModel.scale.setScalar(0.135 * k);
       const climb = Math.max(-0.25, Math.min(0.25, vel.y * 0.15)) * air;
       const sway = air * 0.045 * Math.sin(this.flapPhase * Math.PI);
       this.heroModel.rotation.set(-climb + sway * 0.6, Math.PI, sway, "YXZ");

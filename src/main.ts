@@ -7,12 +7,11 @@ import {
   type Colony,
 } from "./domain/colony.js";
 import { finishNight, startNight } from "./game/flow.js";
-import { playerState, type NightWorld } from "./game/night.js";
+import { nightInput, playerState, type NightWorld } from "./game/night.js";
 import { SKILL_CATALOG, type SkillId } from "./domain/skills.js";
 import type { OffspringCard } from "./domain/types.js";
 import { BuzzAudio } from "./audio/buzz.js";
 import { clearSave, loadColony, saveColony } from "./persist.js";
-import type { Mosquito } from "./game/components.js";
 import { attachInput } from "./game/input.js";
 import { Tutorial } from "./game/tutorial.js";
 import { buildHud, Hud } from "./ui/hud.js";
@@ -26,7 +25,7 @@ const hudRoot = document.querySelector<HTMLDivElement>("#hud")!;
 const view = new GameView(canvas);
 const audio = new BuzzAudio();
 const hud = new Hud(buildHud(hudRoot));
-const tutorial = new Tutorial((text) => hud.hint(text));
+let tutorial: Tutorial;
 
 let colony: Colony = loadColony() ?? newColony();
 let character: OffspringCard | null = null;
@@ -38,23 +37,15 @@ let inspectNY: number | null = null;
 
 const tools = new Tools(view, () => world);
 
-const input = {
-  mouseDX: 0,
-  mouseDY: 0,
-  forward: false,
-  boost: false,
-  up: false,
-  down: false,
-  interactPressed: false,
-  interactHeld: false,
-  spacePressed: false,
-};
+const input = nightInput();
 
 attachInput(canvas, input, {
   onToolsToggle: () => tools.toggle(),
   onInspectClick: (nx, ny) => {
+    if (!tools.isInspecting()) return false;
     inspectNX = nx;
     inspectNY = ny;
+    return true;
   },
 });
 
@@ -83,6 +74,7 @@ function beginNight(who: OffspringCard): void {
   hideOverlay();
   // the live DOM input object is routed straight into the simulation
   world = startNight(colony, who, { rng: Math.random, input });
+  tutorial = new Tutorial();
   seenSips = 0;
   view.bindWorld(world);
   screen = "playing";
@@ -94,7 +86,7 @@ function endNight(): void {
   advanceNight(colony);
   saveColony(colony);
   screen = "between";
-  audio.feeding(false);
+  audio.sync(null);
   const name = character.name;
   if (result.kind === "survived") {
     audio.chime();
@@ -127,6 +119,8 @@ function frame(now: number): void {
     const locked = document.pointerLockElement === canvas;
     hud.setLockHint(!locked);
     if (locked) {
+      // The Night consumes and resets mouse deltas at the end of each tick.
+      tutorial.observe(input);
       world.update(dt);
       if (world.res.night.sips > seenSips) {
         seenSips = world.res.night.sips;
@@ -144,24 +138,19 @@ function frame(now: number): void {
         characterSex: character?.sex ?? "female",
         nightOver: false,
       });
-      tutorial.update(world, colony, input);
-      const p = playerState(world);
-      if (p) {
-        audio.wing(Math.hypot(p.vel.x, p.vel.y, p.vel.z), input.forward ? 1 : 0);
-        audio.feeding(p.mosquito.feeding);
-        if (import.meta.env.DEV) {
-          const m = p.mosquito;
-          document.title = `x ${p.pos.x.toFixed(2)} y ${p.pos.y.toFixed(2)} z ${p.pos.z.toFixed(2)} | yaw ${m.yaw.toFixed(2)} pitch ${m.pitch.toFixed(2)} | landed ${m.landedOn !== null} | ${world!.res.night.outcome}`;
-        }
+      hud.hint(locked ? tutorial.hint(world) : "");
+      audio.sync(locked ? world : null);
+      if (import.meta.env.DEV) {
+        const p = playerState(world)!;
+        const m = p.mosquito;
+        document.title = `x ${p.pos.x.toFixed(2)} y ${p.pos.y.toFixed(2)} z ${p.pos.z.toFixed(2)} | yaw ${m.yaw.toFixed(2)} pitch ${m.pitch.toFixed(2)} | landed ${m.landedOn !== null} | ${world.res.night.outcome}`;
       }
-      hud.setLanded(p !== null && p.mosquito.landedOn !== null);
       tools.update(world, inspectNX, inspectNY);
     }
   } else {
     hud.showMeta(false);
     hud.setLockHint(false);
     hud.setSuspicionVisible(false);
-    hud.setLanded(false);
     view.sync(null, tools.channels);
     tools.update(null, null, null);
   }

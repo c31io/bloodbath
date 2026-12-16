@@ -13,6 +13,7 @@ import { makePlume, type Mosquito, type Mods } from "./components.js";
 import { registerLogicSystems } from "./systems.js";
 import {
   DAWN_SECONDS,
+  nightInput,
   type NightInput,
   type NightResources,
   type NightState,
@@ -42,6 +43,8 @@ export function startNight(colony: Colony, character: OffspringCard, opts: Start
     energy: mods.maxEnergy,
     landedOn: null,
     perch: { x: 0, y: 0, z: 0 },
+    perchNormal: { x: 0, y: 1, z: 0 },
+    escapeTime: 0,
     feeding: false,
     alive: true,
     yaw: 0,
@@ -59,19 +62,10 @@ export function startNight(colony: Colony, character: OffspringCard, opts: Start
     world.add(female, "plume", makePlume(BEDROOM.femaleCenter.anchor, 0.8));
   }
 
-  world.res.input = opts.input ?? {
-    mouseDX: 0,
-    mouseDY: 0,
-    forward: false,
-    boost: false,
-    up: false,
-    down: false,
-    interactPressed: false,
-    interactHeld: false,
-    spacePressed: false,
-  };
+  world.res.input = opts.input ?? nightInput();
   world.res.night = {
     sex: character.sex,
+    action: null,
     blood: 0,
     laidEggs: false,
     voluntaryEnd: false,

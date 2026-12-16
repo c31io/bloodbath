@@ -13,7 +13,9 @@ You are a female mosquito hunting in a dark bedroom at 3 AM. The world has no ey
 
 Feed on the human (4 ml of blood, watch their suspicion — get swatted at high suspicion) or the cat (1.2 ml, wary). Sip nectar to stay alive. At an Egg Spot, convert blood into a Brood draw: the more blood carried, the more cards, and the Spot's quality caps their rarity. Pick one — it becomes the mosquito you play next Night.
 
-Click within reach of a Host or furniture collider to land where you touch it. Hold on a Host to feed; other surfaces are safe perches. Press `Space` to take off. A closer Nectar plant or Egg Spot takes priority over a Host; both take priority over furniture.
+Follow flowing CO2 to a Host. Heat outlines warm surfaces, including decoys. Watch the dust for the fan’s wind. You slow near surfaces unless boosting. A ring shows where clicking will land you. A closer Nectar plant or Egg Spot takes priority over a Host; both take priority over furniture.
+
+During a Feeding Run, hold to feed in short bursts. Staying close raises Suspicion even after you stop feeding. When the Host moves to Swat, press `Space` and fly clear. Perch farther away to let Suspicion drop. Every 0.5 ml adds another Offspring choice up to six. Look for ripples at an Egg Spot; the prompt shows the rarity ceiling before you commit.
 
 Play the male instead (from the menu) for a different Night: courtship is a mirror-flight dogfight over a duet that decays if you drift.
 
@@ -25,6 +27,8 @@ Dynasty Collapse ends the run at Population zero — Skills bank, SP persist, ge
 |---|---|
 | Mouse | Steer (click the canvas to lock pointer) |
 | `W` | Fly forward |
+| `A` / `D` | Strafe left / right |
+| `S` | Brake and hover |
 | `Shift` | Boost |
 | `Space` | Ascend / take off |
 | `C` | Descend |

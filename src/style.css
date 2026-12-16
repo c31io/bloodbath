@@ -73,10 +73,19 @@ body {
   background: linear-gradient(90deg, #3a3a6a, #d8b46a);
 }
 
+#hud:not([data-playing="true"]) {
+  display: none;
+}
 #hud-vitals {
   bottom: 22px;
   left: 18px;
-  width: 180px;
+  width: min(226px, 30vw);
+}
+.vital-label {
+  color: #e7e0ec;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 4px #000;
 }
 .bar {
   height: 6px;
@@ -90,11 +99,16 @@ body {
   background: #7fc8a8;
   transition: width 0.15s;
 }
+.bar.blood {
+  mask-image: linear-gradient(to right, black calc(100% - 2px), transparent 0);
+  mask-size: calc(100% / var(--steps)) 100%;
+}
 .bar.blood > div {
-  background: var(--danger);
+  background: #ed667e;
 }
 #hud-blood-row {
   display: none;
+  margin-top: 12px;
 }
 
 #hud-suspicion {
@@ -154,29 +168,43 @@ body {
   bottom: 52px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: 70%;
+  width: min(500px, 44vw);
   text-align: center;
   font-size: 15px;
   font-style: italic;
-  color: var(--dim);
-  text-shadow: 0 1px 4px #000;
+  color: #ddd5ee;
+  text-shadow: 0 1px 4px #000, 0 0 8px #000;
 }
 
-#hud-takeoff {
-  bottom: 78px;
+#hud-action {
   left: 50%;
-  transform: translateX(-50%);
-  font-size: 13px;
-  letter-spacing: 0.25em;
-  text-transform: uppercase;
-  color: var(--dim);
-  text-shadow: 0 1px 4px #000;
+  top: 34%;
+  transform: translate(-50%, -50%);
+  padding: 7px 15px;
+  border-radius: 20px;
+  background: rgba(10, 8, 18, 0.74);
+  border: 1px solid #a6d7cc66;
+  color: #d1f5e8;
+  letter-spacing: 0.06em;
+  font-size: 15px;
+  text-align: center;
+}
+#hud-action:empty {
   display: none;
 }
-#hud-takeoff b {
-  color: var(--ink);
+#hud-action.urgent {
+  color: #fff0da;
+  border-color: #ff886b;
+  background: #741d32ed;
 }
-
+#hud-suspicion.urgent #hud-suspicion-label {
+  color: #ff9076;
+  font-weight: bold;
+}
+#hud-suspicion.urgent #hud-suspicion-fill {
+  background: #ff785f;
+  box-shadow: 0 0 12px #e63d49;
+}
 #hud-lock {
   top: 60%;
   left: 50%;

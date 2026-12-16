@@ -16,18 +16,18 @@ export function buildBedroom<R>(world: World<R>): void {
   spawn(BEDROOM.bed.anchor, [
     ["host", { kind: "human", pool: makePool(4.0), state: createHostState("human") }],
     ["collider", COLLIDERS.get(BEDROOM.sleeper.model)!],
-    ["hot", { strength: 0.9 }],
+    ["hot", { strength: 0.9, body: BEDROOM.bed.body }],
   ]);
   spawn(BEDROOM.bed.breath, [["plume", makePlume(BEDROOM.bed.breath, 1.0)]]);
   spawn(BEDROOM.cat.anchor, [
     ["host", { kind: "cat", pool: makePool(1.2), state: createHostState("cat") }],
     ["collider", COLLIDERS.get(BEDROOM.cat.model)!],
-    ["hot", { strength: 0.7 }],
+    ["hot", { strength: 0.7, body: BEDROOM.cat.body }],
   ]);
   spawn(BEDROOM.cat.breath, [["plume", makePlume(BEDROOM.cat.breath, 0.6)]]);
-  spawn(BEDROOM.lamp.anchor, [["hot", { strength: 1.0 }]]);
-  spawn(BEDROOM.phone.anchor, [["hot", { strength: 0.5 }]]);
-  spawn(BEDROOM.laptop.anchor, [["hot", { strength: 0.8 }]]);
+  spawn(BEDROOM.lamp.anchor, [["hot", { strength: 1.0, body: BEDROOM.lamp.body }]]);
+  spawn(BEDROOM.phone.anchor, [["hot", { strength: 0.5, body: BEDROOM.phone.body }]]);
+  spawn(BEDROOM.laptop.anchor, [["hot", { strength: 0.8, body: BEDROOM.laptop.body }]]);
 
   spawn(BEDROOM.vaseSpot.anchor, [["eggSpot", { quality: "ember", used: false }]]);
   spawn(BEDROOM.bowlSpot.anchor, [["eggSpot", { quality: "royal", used: false }]]);
@@ -40,5 +40,7 @@ export function buildBedroom<R>(world: World<R>): void {
     spawn(anchor, [["collider", COLLIDERS.get(model)!]]);
   }
   spawn(SILL.center, [["collider", SILL_COLLIDER]]);
-  spawn(BEDROOM.fan.anchor, [["fan", { radius: 0.9, strength: 1.0, angle: 0, angularSpeed: Math.PI }]]);
+  spawn(BEDROOM.fan.anchor, [["fan", {
+    radius: 0.9, strength: 1.0, angle: 0, angularSpeed: Math.PI, dust: new Float32Array(96 * 3),
+  }]]);
 }

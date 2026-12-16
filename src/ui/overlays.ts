@@ -60,10 +60,11 @@ export function showHow(onClose: () => void): void {
   panel.className = "panel";
   panel.innerHTML = `
     <h2>How to play</h2>
-    <p><b>Click</b> the room to take control. <b>Mouse</b> steers your flight; <b>W</b> thrusts, <b>Shift</b> bursts, <b>Space</b> rises (and releases a perch), <b>C</b> sinks.</p>
-    <p>You smell the world like a mosquito: mid-field is a <i>dreamy blur</i>, <b>heat</b> glows near (warm things, not all of them blood), and <b>breath — CO2 —</b> trails from the living across the room.</p>
-    <p><b>♀ Female:</b> land on a sleeper, hold to drink, back off before the eye opens. Lay eggs in still water: blood sets how many hatch, the water sets how fine they are.</p>
-    <p><b>♂ Male:</b> sip nectar to live, find the glowing female, and mirror her flight. A won courtship pays Skill Points — and costs the colony, because he spends himself.</p>
+    <p>Click to fly. Steer with the mouse, fly with <b>W</b>, strafe with <b>A / D</b>, brake with <b>S</b>. <b>Space</b> rises or takes off; <b>C</b> descends. You slow near surfaces unless you hold <b>Shift</b> to boost.</p>
+    <p>Follow <b>CO2</b> trails to a Host. <b>Heat</b> outlines warm surfaces, including decoys. Watch the dust to avoid the fan. Click to use the marked surface.</p>
+    <p><b>Feeding Run:</b> land on a Host and hold to feed. Staying close raises Suspicion. When the Host moves to Swat, press <b>Space</b> and fly away. Perch at a distance to let Suspicion fall.</p>
+    <p>Each extra 0.5 ml adds an Offspring choice, up to six. Follow ripples to an Egg Spot and click to lay. Its quality limits the Brood’s rarity.</p>
+    <p><b>Courtship:</b> sip Nectar, find the glowing female and mirror her flight. Success pays Skill Points and costs one Population.</p>
     <p><b>\`</b> opens the developer instruments.</p>
   `;
   panel.appendChild(button("Back", onClose));
@@ -93,7 +94,8 @@ export function showBrood(brood: OffspringCard[], nightNumber: number, onPick: (
   const el = overlay();
   const panel = document.createElement("div");
   panel.className = "panel";
-  panel.innerHTML = `<h2>The Brood</h2><p class="stats">dawn of night ${nightNumber} · choose who hatches into night ${nightNumber + 1}</p>`;
+  panel.innerHTML = `<h2>The Brood</h2><p class="stats">Choose one Offspring for Night ${nightNumber + 1} · +1 Population</p>
+    ${nightNumber === 1 ? "<p>♀ Feeding Run · grow the Population<br>♂ Courtship · earn Skill Points at the cost of one Population</p>" : ""}`;
   const row = document.createElement("div");
   row.className = "cards";
   brood.forEach((card, i) => {

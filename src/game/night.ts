@@ -12,12 +12,22 @@ export interface NightInput {
   mouseDX: number;
   mouseDY: number;
   forward: boolean;
+  left: boolean;
+  right: boolean;
+  brake: boolean;
   boost: boolean;
   up: boolean;
   down: boolean;
   interactPressed: boolean;
   interactHeld: boolean;
   spacePressed: boolean;
+}
+
+export function nightInput(): NightInput {
+  return {
+    mouseDX: 0, mouseDY: 0, forward: false, left: false, right: false, brake: false,
+    boost: false, up: false, down: false, interactPressed: false, interactHeld: false, spacePressed: false,
+  };
 }
 
 export interface CourtshipState {
@@ -28,8 +38,17 @@ export interface CourtshipState {
   timeTotal: number;
 }
 
+/** The click choice shown to the player, including the contact on the model
+ * and (for landing) the separate eye position clear of the surface. */
+export type NightAction = { id: number; point: Pos; normal: Pos } & (
+  | { kind: "host" | "perch"; eye: Pos }
+  | { kind: "nectar" }
+  | { kind: "eggs" }
+);
+
 export interface NightState {
   sex: Sex;
+  action: NightAction | null;
   blood: number;
   laidEggs: boolean;
   /** set when the female lays: she may end the Night voluntarily */

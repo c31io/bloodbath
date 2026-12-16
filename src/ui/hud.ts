@@ -1,7 +1,8 @@
 import { DAWN_SECONDS, playerState, type NightWorld } from "../game/night.js";
 import type { Colony } from "../domain/colony.js";
 import type { HostState } from "../domain/suspicion.js";
-import type { Host, Mosquito } from "../game/components.js";
+import type { EggSpotC, Host } from "../game/components.js";
+import { BLOOD_PER_CARD, BROOD_MAX, broodSize } from "../domain/brood.js";
 
 export interface HudRefs {
   root: HTMLDivElement;
@@ -17,7 +18,8 @@ export interface HudRefs {
   courtshipFill: HTMLDivElement;
   name: HTMLDivElement;
   hint: HTMLDivElement;
-  takeoff: HTMLDivElement;
+  action: HTMLDivElement;
+  brood: HTMLDivElement;
   lockHint: HTMLDivElement;
 }
 
@@ -26,14 +28,18 @@ export function buildHud(root: HTMLDivElement): HudRefs {
     <div id="hud-meta"></div>
     <div id="hud-dawn"><div id="hud-dawn-fill"></div></div>
     <div id="hud-vitals">
+      <div class="vital-label">Energy</div>
       <div class="bar"><div id="hud-energy"></div></div>
-      <div class="bar blood" id="hud-blood-row"><div id="hud-blood"></div></div>
+      <div id="hud-blood-row">
+        <div class="vital-label" id="hud-brood"></div>
+        <div class="bar blood" style="--steps:${BROOD_MAX - 1}"><div id="hud-blood"></div></div>
+      </div>
     </div>
     <div id="hud-suspicion"><span id="hud-suspicion-label"></span><div class="bar"><div id="hud-suspicion-fill"></div></div></div>
     <div id="hud-courtship"><span>mirror her flight</span><div class="bar"><div id="hud-courtship"></div></div></div>
     <div id="hud-name"></div>
     <div id="hud-hint"></div>
-    <div id="hud-takeoff"><b>space</b> — take off</div>
+    <div id="hud-action"></div>
     <div id="hud-lock">click to fly</div>
   `;
   return {
@@ -50,7 +56,8 @@ export function buildHud(root: HTMLDivElement): HudRefs {
     courtshipFill: root.querySelector("#hud-courtship")!,
     name: root.querySelector("#hud-name")!,
     hint: root.querySelector("#hud-hint")!,
-    takeoff: root.querySelector("#hud-takeoff")!,
+    action: root.querySelector("#hud-action")!,
+    brood: root.querySelector("#hud-brood")!,
     lockHint: root.querySelector("#hud-lock")!
   };
 }
@@ -79,14 +86,11 @@ export class Hud {
 
   setLockHint(visible: boolean): void {
     this.refs.lockHint.style.display = visible ? "block" : "none";
+    this.refs.action.hidden = visible;
   }
 
   setSuspicionVisible(visible: boolean): void {
     this.refs.suspicionRow.style.opacity = visible ? "1" : "0";
-  }
-
-  setLanded(visible: boolean): void {
-    this.refs.takeoff.style.display = visible ? "block" : "none";
   }
 
   hint(text: string): void {
@@ -100,20 +104,26 @@ export class Hud {
     const m = p.mosquito;
     const night = world.res.night;
 
-    this.refs.meta.textContent = `Night ${colony.night} · Gen ${colony.generation} · Colony ${colony.population} · SP ${colony.sp}`;
+    this.refs.meta.textContent = `Night ${colony.night} · Population ${colony.population} · ${colony.sp} Skill Points`;
     this.refs.dawnFill.style.width = `${Math.max(0, Math.min(100, (night.dawn / DAWN_SECONDS) * 100))}%`;
     this.refs.energyFill.style.width = `${(m.energy / m.maxEnergy) * 100}%`;
     this.refs.bloodRow.style.display = m.sex === "female" ? "block" : "none";
-    this.refs.bloodFill.style.width = `${Math.min(100, (night.blood / 2.5) * 100)}%`;
+    if (m.sex === "female") {
+      const choices = broodSize(night.blood);
+      const remaining = choices * BLOOD_PER_CARD - night.blood;
+      this.refs.bloodFill.style.width = `${Math.min(100, night.blood / ((BROOD_MAX - 1) * BLOOD_PER_CARD) * 100)}%`;
+      this.refs.brood.textContent = choices === BROOD_MAX
+        ? `${choices} Offspring · Full Brood`
+        : `${choices} Offspring · ${(Math.ceil(remaining * 100) / 100).toFixed(2)} ml to next`;
+    }
 
-    // worst host awareness drives the suspicion vignette
     let worst = 0;
     let label = "";
+    let danger = false;
     for (const id of world.query("host")) {
       const host = world.get<Host>(id, "host")!;
       const s = host.state.suspicion;
-      // the human is the host that matters; he wins ties so the resting
-      // label never defaults to the decoy cat
+      if (host.state.swatIn !== null) danger = true;
       if (s > worst || (s === worst && host.kind === "human")) {
         worst = host.state.suspicion;
         label = `${host.kind} ${STAGE_LABEL[host.state.stage]}`;
@@ -122,6 +132,32 @@ export class Hud {
     this.setSuspicionVisible(worst > 5);
     this.refs.suspicionFill.style.width = `${Math.min(100, worst)}%`;
     this.refs.suspicionLabel.textContent = label;
+    this.refs.suspicionRow.classList.toggle("urgent", danger);
+    const { action } = night;
+    let prompt = "";
+    if (danger) {
+      prompt = m.landedOn !== null ? "Space · Escape the Swat!" : "Swat incoming · Fly clear!";
+    } else if (m.landedOn !== null) {
+      const host = world.get<Host>(m.landedOn, "host");
+      prompt = "Space · Take off";
+      if (host && m.sex === "female") {
+        const feed = !host.pool.remaining ? "Host depleted" : m.feeding ? "Feeding" : "Hold to feed";
+        prompt = `${feed}  /  ${prompt}`;
+      }
+    } else if (action) {
+      switch (action.kind) {
+        case "host": prompt = "Click to land"; break;
+        case "perch": prompt = "Click to perch"; break;
+        case "nectar": prompt = "Click to sip Nectar"; break;
+        case "eggs": {
+          const { quality } = world.get<EggSpotC>(action.id, "eggSpot")!;
+          prompt = `Click to lay eggs · ${quality} potential`;
+          break;
+        }
+      }
+    }
+    this.refs.action.textContent = prompt;
+    this.refs.action.classList.toggle("urgent", danger);
 
     this.refs.courtshipRow.style.display = night.courtship.active ? "block" : "none";
     this.refs.courtshipFill.style.width = `${night.courtship.resonance}%`;

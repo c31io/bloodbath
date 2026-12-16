@@ -12,13 +12,17 @@ import type { OffspringCard } from "../domain/types.js";
 import type { NightResult } from "./flow.js";
 import type { NightWorld } from "./night.js";
 import { finishNight, startNight } from "./flow.js";
+import type { Host } from "./components.js";
+import { Tutorial } from "./tutorial.js";
 import {
   eggSpotWithQuality,
   findFirst,
   hostOfKind,
   hostStateOf,
   mosquitoOf,
+  nightInput,
   playerId,
+  playerState,
   posOf,
   tickWorld,
 } from "./night.js";
@@ -56,21 +60,98 @@ function layAtRoyalSpot(world: NightWorld): void {
 
 describe("input routing", () => {
   it("runs the Night on the caller's live input object", () => {
-    const external = {
-      mouseDX: 0,
-      mouseDY: 0,
-      forward: false,
-      boost: false,
-      up: false,
-      down: false,
-      interactPressed: false,
-      interactHeld: false,
-      spacePressed: false,
-    };
+    const external = nightInput();
     const world = startNight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, input: external });
     expect(world.res.input).toBe(external);
     external.interactPressed = true;
     expect(world.res.input.interactPressed).toBe(true);
+  });
+});
+
+describe("flight and guidance", () => {
+  it("strafes relative to yaw and brakes even with thrust still held", () => {
+    const world = freshFemaleNight();
+    const p = playerState(world)!;
+    Object.assign(p.pos, { x: 0, y: 1, z: 1 });
+    p.mosquito.yaw = Math.PI / 2;
+    world.res.input.right = true;
+    for (let i = 0; i < 10; i++) tickWorld(world, 0.05);
+    expect(p.vel.z).toBeLessThan(-0.5);
+    world.res.input.brake = true;
+    tickWorld(world, 0.05);
+    expect(Math.abs(p.vel.z)).toBeLessThan(0.1);
+    Object.assign(world.res.input, { brake: false, right: false, left: true });
+    for (let i = 0; i < 10; i++) tickWorld(world, 0.05);
+    expect(p.vel.z).toBeGreaterThan(0.5);
+  });
+
+  it("slows approaches to furniture without limiting boost", () => {
+    const approach = (boost: boolean) => {
+      const world = freshFemaleNight();
+      const p = playerState(world)!;
+      Object.assign(p.pos, { x: -1.65, y: 0.5, z: -1.3 });
+      p.vel.x = -1;
+      world.res.input.boost = boost;
+      tickWorld(world, 1 / 60);
+      return -p.vel.x;
+    };
+    expect(approach(false)).toBeLessThan(0.6);
+    expect(approach(true)).toBeGreaterThan(0.9);
+  });
+
+  it("guides steering, flight, a Host, and the Egg Spot across consumed input edges", () => {
+    const world = freshFemaleNight();
+    const tutorial = new Tutorial();
+    const { input } = world.res;
+    expect(tutorial.hint(world)).toContain("steer");
+    input.mouseDX = 120;
+    tutorial.observe(input);
+    tickWorld(world, 0.02);
+    expect(input.mouseDX).toBe(0);
+    expect(tutorial.hint(world)).toContain("strafe");
+    input.forward = true;
+    tutorial.observe(input);
+    tickWorld(world, 0.02);
+    expect(tutorial.hint(world)).toContain("CO2");
+    input.forward = false;
+    feed(world, 1);
+    expect(tutorial.hint(world)).toContain("Suspicion");
+    takeOff(world);
+    Object.assign(posOf(world, playerId(world)), { x: 0, y: 1, z: 1 });
+    tickWorld(world, 0.5);
+    expect(tutorial.hint(world)).toContain("ripples");
+  });
+
+  it("previews and lands on an angled approach rather than straight below", () => {
+    const world = freshFemaleNight();
+    const p = playerState(world)!;
+    Object.assign(p.pos, { x: 2.2, y: 0.8, z: 0.4 });
+    p.mosquito.yaw = Math.PI / 2;
+    p.mosquito.pitch = -Math.PI / 4;
+    tickWorld(world, 0.01);
+    const choice = world.res.night.action;
+    if (choice?.kind !== "host") throw new Error("Expected an aimed Host");
+    expect(choice.point.x).toBeLessThan(2.05);
+    expect(p.pos.x - choice.point.x).toBeCloseTo(p.pos.y - choice.point.y);
+    world.res.input.interactPressed = true;
+    tickWorld(world, 0.01);
+    expect(p.pos.x).toBeCloseTo(choice.point.x);
+    expect(p.mosquito.landedOn).toBe(choice.id);
+  });
+
+  it("uses the indicated contact even if momentum would carry it out of reach", () => {
+    const world = freshFemaleNight();
+    const p = playerState(world)!;
+    Object.assign(p.pos, { x: 2.2, y: 1.16, z: 0.4 });
+    tickWorld(world, 0.01);
+    const choice = world.res.night.action;
+    if (choice?.kind !== "host") throw new Error("Expected a Host in reach");
+    p.vel.y = 1.8;
+    world.res.input.interactPressed = true;
+    tickWorld(world, 0.05);
+    expect(p.mosquito.landedOn).toBe(choice.id);
+    expect(p.pos.y).toBeCloseTo(choice.point.y + 0.06 * choice.normal.y);
+    expect(world.res.night.action).toBeNull();
   });
 });
 
@@ -117,16 +198,23 @@ describe("a female Night", () => {
   it("lets suspicion decay between bursts, so a careful feeder never gets swatted", () => {
     const world = freshFemaleNight();
     for (let i = 0; i < 6; i++) {
-      feed(world, 5);
+      feed(world, 1);
       takeOff(world);
+      const p = playerState(world)!;
+      Object.assign(p.pos, { x: -1.95, y: 0.85, z: -1.3 });
+      world.res.input.interactPressed = true;
+      tickWorld(world, 0.05);
+      expect(p.mosquito.landedOn).not.toBeNull();
       tickWorld(world, 8);
+      expect(hostStateOf(world, hostOfKind(world, "human")).suspicion).toBe(0);
+      takeOff(world);
     }
     expect(hostStateOf(world, hostOfKind(world, "human")).stage).not.toBe("hunting");
   });
 
   it("ends at an Egg Spot: laying sets the Brood's rarity ceiling", () => {
     const world = freshFemaleNight();
-    feed(world, 4);
+    feed(world, 1.6);
     layAtRoyalSpot(world);
     expect(world.res.night.voluntaryEnd).toBe(true);
     const result = finishNight(world, world.res.colony);
@@ -140,7 +228,7 @@ describe("a female Night", () => {
   it("picking a card grows the colony", () => {
     const world = freshFemaleNight();
     const colony = world.res.colony;
-    feed(world, 4);
+    feed(world, 1.6);
     layAtRoyalSpot(world);
     const result = finishNight(world, colony);
     if (result.kind !== "survived") throw new Error("expected a survived night");
@@ -153,6 +241,35 @@ describe("a female Night", () => {
 });
 
 describe("a greedy feeder", () => {
+  it.each(["human", "cat"] as const)("warns before the %s Swats with blood still available at ordinary Mosquito Time", (kind) => {
+    const world = startNight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG });
+    const id = hostOfKind(world, kind);
+    const host = world.get<Host>(id, "host")!;
+    Object.assign(posOf(world, playerId(world)), kind === "human"
+      ? { x: 2.2, y: 1.05, z: 0.4 } : { x: -1.5, y: 0.3, z: 1.9 });
+    world.res.input.interactPressed = world.res.input.interactHeld = true;
+    let warning = 0;
+    for (let i = 0; i < 160 && world.res.night.outcome === "alive"; i++) {
+      tickWorld(world, 0.05);
+      if (host.state.stage === "hunting") warning += 0.05;
+    }
+    expect(warning).toBeGreaterThanOrEqual(1);
+    expect(world.res.night.outcome).toBe("swatted");
+    expect(host.pool.remaining).toBeGreaterThan(0);
+  });
+
+  it("lets a last-moment takeoff escape a committed Swat", () => {
+    const world = freshFemaleNight();
+    const host = hostStateOf(world, hostOfKind(world, "human"));
+    feed(world, 2.2);
+    expect(host.stage).toBe("hunting");
+    takeOff(world);
+    tickWorld(world, 0.1);
+    expect(host.hasSwatted).toBe(true);
+    expect(world.res.night.outcome).toBe("alive");
+    expect(playerState(world)!.mosquito.landedOn).toBeNull();
+  });
+
   it("gets swatted; with no other colony member the dynasty collapses", () => {
     const world = freshFemaleNight();
     const colony = world.res.colony;

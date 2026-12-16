@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FOUNDER_CARD, newColony } from "../domain/colony.js";
 import { startNight } from "./flow.js";
-import { hostOfKind, playerState, tickWorld, type NightInput, type NightWorld } from "./night.js";
+import { hostOfKind, nightInput, playerState, tickWorld, type NightInput, type NightWorld } from "./night.js";
 import { bodyOffset } from "./systems.js";
 import { HERO_BODY } from "./components.js";
 import { ROOM, SILL } from "./bedroom.js";
@@ -10,18 +10,7 @@ import { insideSolid, move, sweep } from "./collision.js";
 const FAIR_RNG = () => 0.5;
 
 function input(overrides: Partial<NightInput> = {}): NightInput {
-  return {
-    mouseDX: 0,
-    mouseDY: 0,
-    forward: false,
-    boost: false,
-    up: false,
-    down: false,
-    interactPressed: false,
-    interactHeld: false,
-    spacePressed: false,
-    ...overrides,
-  };
+  return { ...nightInput(), ...overrides };
 }
 
 describe("solid furniture", () => {

@@ -1,14 +1,12 @@
-import type { NightInput } from "./night.js";
+import { nightInput, type NightInput } from "./night.js";
 
 export interface InputHooks {
   onToolsToggle: () => void;
-  onInspectClick: (nx: number, ny: number) => void;
+  onInspectClick: (nx: number, ny: number) => boolean;
 }
 
 /** Wire DOM events into the NightInput struct. Returns a detach fn. */
 export function attachInput(canvas: HTMLCanvasElement, input: NightInput, hooks: InputHooks): () => void {
-  let inspectMode = false;
-
   const onMouseMove = (e: MouseEvent): void => {
     if (document.pointerLockElement !== canvas) return;
     input.mouseDX += e.movementX;
@@ -18,10 +16,7 @@ export function attachInput(canvas: HTMLCanvasElement, input: NightInput, hooks:
   const onMouseDown = (e: MouseEvent): void => {
     if (document.pointerLockElement !== canvas) return;
     if (e.button !== 0) return;
-    if (inspectMode) {
-      hooks.onInspectClick(e.clientX / innerWidth, e.clientY / innerHeight);
-      return;
-    }
+    if (hooks.onInspectClick(e.clientX / innerWidth, e.clientY / innerHeight)) return;
     input.interactPressed = true;
     input.interactHeld = true;
   };
@@ -33,14 +28,22 @@ export function attachInput(canvas: HTMLCanvasElement, input: NightInput, hooks:
   const onKeyDown = (e: KeyboardEvent): void => {
     if (e.code === "Backquote") {
       e.preventDefault();
-      inspectMode = !inspectMode;
-      hooks.onToolsToggle();
+      if (!e.repeat) hooks.onToolsToggle();
       return;
     }
     if (document.pointerLockElement !== canvas) return;
     switch (e.code) {
       case "KeyW":
         input.forward = true;
+        break;
+      case "KeyA":
+        input.left = true;
+        break;
+      case "KeyD":
+        input.right = true;
+        break;
+      case "KeyS":
+        input.brake = true;
         break;
       case "ShiftLeft":
       case "ShiftRight":
@@ -63,6 +66,15 @@ export function attachInput(canvas: HTMLCanvasElement, input: NightInput, hooks:
       case "KeyW":
         input.forward = false;
         break;
+      case "KeyA":
+        input.left = false;
+        break;
+      case "KeyD":
+        input.right = false;
+        break;
+      case "KeyS":
+        input.brake = false;
+        break;
       case "ShiftLeft":
       case "ShiftRight":
         input.boost = false;
@@ -82,6 +94,11 @@ export function attachInput(canvas: HTMLCanvasElement, input: NightInput, hooks:
   };
 
   const contextMenu = (e: Event): void => e.preventDefault();
+  const release = (): void => {
+    if (document.pointerLockElement === canvas) return;
+    Object.assign(input, nightInput());
+  };
+  document.addEventListener("pointerlockchange", release);
 
   addEventListener("mousemove", onMouseMove);
   addEventListener("mousedown", onMouseDown);
@@ -92,6 +109,7 @@ export function attachInput(canvas: HTMLCanvasElement, input: NightInput, hooks:
   canvas.addEventListener("contextmenu", contextMenu);
 
   return () => {
+    document.removeEventListener("pointerlockchange", release);
     removeEventListener("mousemove", onMouseMove);
     removeEventListener("mousedown", onMouseDown);
     removeEventListener("mouseup", onMouseUp);

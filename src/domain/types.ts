@@ -1,3 +1,5 @@
+import type { Mutation } from "./dynasty.js";
+
 export type Sex = "female" | "male";
 
 export type Rarity = "plain" | "striped" | "ember" | "royal";
@@ -32,6 +34,9 @@ export interface Rest {
 /** One drawn Offspring: the next playable mosquito. */
 export interface OffspringCard {
   id: string;
+  motherId?: string;
+  generation?: number;
+  mutations?: Mutation[];
   name: string;
   sex: Sex;
   rarity: Rarity;

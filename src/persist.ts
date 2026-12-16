@@ -1,9 +1,12 @@
 import type { Colony } from "./domain/colony.js";
 import type { OffspringCard } from "./domain/types.js";
+import { newDynasty, remember } from "./domain/dynasty.js";
 
 const KEY = "bloodbath.save.v1";
 
 interface SaveShape {
+  dynasty: Colony["dynasty"];
+  endlessUnlocked: boolean;
   population: number;
   sp: number;
   skills: string[];
@@ -16,6 +19,8 @@ interface SaveShape {
 /** Save the active Offspring at the front for reload, without counting it twice. */
 export function saveColony(colony: Colony, active?: OffspringCard): void {
   const data: SaveShape = {
+    dynasty: colony.dynasty,
+    endlessUnlocked: colony.endlessUnlocked,
     population: colony.population,
     sp: colony.sp,
     skills: [...colony.skills],
@@ -44,15 +49,22 @@ export function loadColony(): Colony | null {
         adult.rest = { x: 0, y: 1.5, z: 0, yaw: 0, pitch: 0 };
       }
     }
-    return {
+    const colony: Colony = {
+      dynasty: data.dynasty ?? newDynasty(),
+      endlessUnlocked: data.endlessUnlocked ?? false,
       population: data.population,
       sp: data.sp ?? 0,
       skills: new Set(data.skills ?? []),
       roster: data.roster ?? [],
       brood: data.brood ?? null,
       generation: data.generation ?? 1,
-      night: data.night ?? 1,
+      night: data.dynasty ? data.night : 1,
     };
+    if (!data.dynasty) {
+      colony.dynasty.peak = colony.population;
+      for (const member of colony.roster) remember(colony, member);
+    }
+    return colony;
   } catch {
     return null;
   }

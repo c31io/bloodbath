@@ -23,10 +23,14 @@ for (const { model } of Object.values(BEDROOM)) {
   const hulls = local.map((part) => part.map((d, i) => dot(origin, NORMALS[i]!) + d * model.size + CLEARANCE));
   COLLIDERS.set(model, { hulls });
 }
-export const SILL_COLLIDER: Collider = {
-  hulls: [NORMALS.map((n) => dot(n, SILL.center) + CLEARANCE +
-    (Math.abs(n.x) * SILL.size.x + Math.abs(n.y) * SILL.size.y + Math.abs(n.z) * SILL.size.z) / 2)],
-};
+
+/** Use the same bevel and flight clearance for procedural and baked props. */
+export function boxHull({ center, size }: { center: Pos; size: Pos }): Hull {
+  return NORMALS.map((n) => dot(n, center) + CLEARANCE +
+    (Math.abs(n.x) * size.x + Math.abs(n.y) * size.y + Math.abs(n.z) * size.z) / 2);
+}
+
+export const SILL_COLLIDER: Collider = { hulls: [boxHull(SILL)] };
 export const SOLIDS = [...COLLIDERS.values(), SILL_COLLIDER].flatMap((c) => c.hulls);
 
 function contains(h: Hull, p: Pos): boolean {
@@ -34,18 +38,18 @@ function contains(h: Hull, p: Pos): boolean {
   return true;
 }
 
-export function insideSolid(p: Pos): boolean {
-  for (const h of SOLIDS) if (contains(h, p)) return true;
+export function insideSolid(p: Pos, solids = SOLIDS): boolean {
+  for (const h of solids) if (contains(h, p)) return true;
   return false;
 }
 
 /** Clip the entire displacement against each convex part, not just the tip.
  * A segment parallel to a touching plane can slide along it. */
-export function sweep(start: Pos, delta: Pos, surface?: Collider): { time: number; normal: Pos } | null {
+export function sweep(start: Pos, delta: Pos, surface?: Collider, solids = SOLIDS): { time: number; normal: Pos } | null {
   // An aimed landing uses the model surface, not the inflated flight boundary.
   const inset = surface ? CLEARANCE : 0;
   let time = 1, normal: Pos | undefined;
-  hull: for (const h of surface?.hulls ?? SOLIDS) {
+  hull: for (const h of surface?.hulls ?? solids) {
     let enter = -Infinity, leave = time, face = 0;
     for (let i = 0; i < h.length; i++) {
       const n = NORMALS[i]!;
@@ -77,7 +81,7 @@ function inBounds(p: Pos, margin: number): boolean {
 
 // For an embedded start, follow each direction through the union. Stopping at
 // the first part's exit can leave the player inside its neighbor or the floor.
-function escape(pos: Pos): void {
+function escape(pos: Pos, solids: Hull[]): void {
   let best = Infinity;
   const point = { ...pos };
   const exit = { ...pos };
@@ -88,7 +92,7 @@ function escape(pos: Pos): void {
       point.y = pos.y + dir.y * distance;
       point.z = pos.z + dir.z * distance;
       if (!inBounds(point, 0.05)) break;
-      const h = SOLIDS.find((part) => contains(part, point));
+      const h = solids.find((part) => contains(part, point));
       if (!h) {
         best = distance;
         Object.assign(exit, point);
@@ -108,18 +112,18 @@ function escape(pos: Pos): void {
 
 /** Sweep then slide, retaining tangential velocity. Discard residual motion
  * after three contacts rather than tunnelling through a tight corner. */
-export function move(pos: Pos, vel: Pos, dt: number): void {
+export function move(pos: Pos, vel: Pos, dt: number, solids = SOLIDS): void {
   pos.x = Math.max(ROOM.minX + 0.05, Math.min(ROOM.maxX - 0.05, pos.x));
   pos.y = Math.max(0.03, Math.min(ROOM.height - 0.05, pos.y));
   pos.z = Math.max(ROOM.minZ + 0.05, Math.min(ROOM.maxZ - 0.05, pos.z));
-  if (insideSolid(pos)) escape(pos);
+  if (insideSolid(pos, solids)) escape(pos, solids);
   if (dt === 0) return;
   const delta = { x: 0, y: 0, z: 0 };
   for (let i = 0; i < 3; i++) {
     delta.x = Math.max(ROOM.minX + 0.05 - pos.x, Math.min(ROOM.maxX - 0.05 - pos.x, vel.x * dt));
     delta.y = Math.max(0.03 - pos.y, Math.min(ROOM.height - 0.05 - pos.y, vel.y * dt));
     delta.z = Math.max(ROOM.minZ + 0.05 - pos.z, Math.min(ROOM.maxZ - 0.05 - pos.z, vel.z * dt));
-    const contact = sweep(pos, delta);
+    const contact = sweep(pos, delta, undefined, solids);
     const t = contact?.time ?? 1;
     pos.x += delta.x * t;
     pos.y += delta.y * t;

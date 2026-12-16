@@ -1,10 +1,15 @@
 import { drainEnergy, FEED_ENERGY_REGEN, sipNectar } from "../domain/resources.js";
+import { BLOOD_CAPACITY } from "../domain/brood.js";
 import { tickHost } from "../domain/suspicion.js";
+import { adapt, flightReady, hasMutation, report } from "../domain/dynasty.js";
+import { blocked, isSprayed, moveInBedroom, WINDOW, type Conditions } from "./conditions.js";
+import { tickSwarm } from "./swarm.js";
 import { HERO_BODY, PLUME_COUNT, type EggSpotC, type FemalePath, type Fan, type Host, type Mosquito, type Plant, type Plume, type Pos } from "./components.js";
 import { ROOM } from "./bedroom.js";
 import { develop } from "./life.js";
-import { aimedPerch, move, nearestPerch, sweep, type Collider } from "./collision.js";
+import { aimedPerch, nearestPerch, sweep, type Collider } from "./collision.js";
 import {
+  canRest,
   playerState,
   type NightAction,
   type PlayerRef,
@@ -28,13 +33,18 @@ export const COURTSHIP_RESONANCE_RATE = 14;
 export const COURTSHIP_LOSE_RATE = 40;
 
 const UP = { x: 0, y: 1, z: 0 };
+const INWARD = { x: 0, y: 0, z: 1 };
+
+function reachable(c: Conditions, pos: Pos, perch: { point: Pos; eye: Pos }): boolean {
+  return !blocked(c, pos, perch.eye) && !blocked(c, pos, perch.point);
+}
 
 function furniture(w: NightWorld, pos: Pos, range: number): NightAction | null {
   let choice: NightAction | null = null;
   for (const id of w.query("collider")) {
     if (w.has(id, "host")) continue;
     const perch = nearestPerch(w.get<Collider>(id, "collider")!, pos, range);
-    if (!perch) continue;
+    if (!perch || !reachable(w.res.conditions, pos, perch)) continue;
     range = perch.distance;
     choice = { kind: "perch", id, ...perch };
   }
@@ -46,27 +56,39 @@ function furniture(w: NightWorld, pos: Pos, range: number): NightAction | null {
 function chooseAction(w: NightWorld, p: PlayerRef): NightAction | null {
   const { pos, mosquito } = p;
   if (mosquito.landedOn !== null) return null;
+  const { colony, night, conditions } = w.res;
+  const d = colony.dynasty;
+  if (!d.endless && colony.night >= 24 &&
+    Math.hypot(pos.x - WINDOW.x, pos.y - WINDOW.y, pos.z - WINDOW.z) < 0.76) {
+    if (conditions.windowOpen && flightReady(colony)) {
+      return { id: 0, kind: "escape", point: WINDOW, normal: INWARD };
+    }
+    if (!night.rallied && d.rallies < 2) return { id: 0, kind: "rally", point: WINDOW, normal: INWARD };
+  }
   let action: NightAction | null = null;
   let distance = Infinity;
   for (const id of w.query("host")) {
-    const perch = nearestPerch(w.get<Collider>(id, "collider")!, pos, Math.min(distance, LAND_RANGE));
-    if (!perch) continue;
+    const fur = hasMutation(w.res.character, "fur") && w.get<Host>(id, "host")!.kind === "cat";
+    const perch = nearestPerch(w.get<Collider>(id, "collider")!, pos, Math.min(distance, fur ? 0.8 : LAND_RANGE));
+    if (!perch || !reachable(conditions, pos, perch)) continue;
     distance = perch.distance;
     action = { kind: "host", id, ...perch };
   }
   for (const id of w.query("plant")) {
     const point = w.get<Pos>(id, "pos")!;
     const d = Math.hypot(pos.x - point.x, pos.y - point.y, pos.z - point.z);
-    if (d >= SIP_RANGE || d >= distance) continue;
+    if (d >= SIP_RANGE || d >= distance || blocked(conditions, pos, point)) continue;
     distance = d;
     action = { kind: "nectar", id, point, normal: UP };
   }
-  if (mosquito.sex === "female" && w.res.night.blood > 0 && !w.res.night.eggSpot) {
+  if (mosquito.sex === "female" && night.blood > 0 && !night.eggSpot && !conditions.windowOpen) {
     for (const id of w.query("eggSpot")) {
-      if (w.get<EggSpotC>(id, "eggSpot")!.used) continue;
+      const spot = w.get<EggSpotC>(id, "eggSpot")!;
+      // The last Brood still hatches in the glass before it is emptied.
+      if (spot.used || (spot.habitat === "glass" && (colony.dynasty.glassUses >= 2 || colony.night >= 13))) continue;
       const point = w.get<Pos>(id, "pos")!;
       const d = Math.hypot(pos.x - point.x, pos.y - point.y, pos.z - point.z);
-      if (d >= SPOT_RANGE || d >= distance) continue;
+      if (d >= SPOT_RANGE || d >= distance || blocked(conditions, pos, point)) continue;
       distance = d;
       action = { kind: "eggs", id, point, normal: UP };
     }
@@ -78,7 +100,7 @@ function chooseAction(w: NightWorld, p: PlayerRef): NightAction | null {
     const aimed = aimedPerch(w.get<Collider>(action.id, "collider")!, pos, {
       x: -Math.sin(yaw) * horizontal, y: Math.sin(pitch) * LAND_RANGE, z: -Math.cos(yaw) * horizontal,
     });
-    if (aimed) Object.assign(action, aimed);
+    if (aimed && reachable(conditions, pos, aimed)) Object.assign(action, aimed);
   }
   return action;
 }
@@ -87,7 +109,16 @@ function interact(w: NightWorld, p: PlayerRef, action: NightAction): void {
   const { mosquito, pos, vel } = p;
   const { night } = w.res;
   const { id } = action;
-  if (action.kind === "nectar") {
+  if (action.kind === "rally") {
+    night.rallied = true;
+    const { colony } = w.res;
+    colony.dynasty.rallies++;
+    report(colony, `The colony gathered at the window · ${colony.dynasty.rallies}/2.`);
+  } else if (action.kind === "escape") {
+    night.action = null;
+    vel.x = vel.y = vel.z = 0;
+    mosquito.yaw = mosquito.pitch = mosquito.roll = 0;
+  } else if (action.kind === "nectar") {
     mosquito.energy = Math.min(mosquito.maxEnergy, mosquito.energy + sipNectar(w.get<Plant>(id, "plant")!));
     night.sips++;
   } else if (action.kind === "eggs") {
@@ -123,11 +154,11 @@ export function bodyOffset(yaw: number, pitch: number): Pos {
   return { x: sy * z1, y: y1, z: cy * z1 };
 }
 
-function easeApproach(pos: Pos, vel: Pos, mosquito: Mosquito): void {
+function easeApproach(pos: Pos, vel: Pos, mosquito: Mosquito, conditions: Conditions): void {
   const speed = Math.hypot(vel.x, vel.y, vel.z);
   if (speed < 0.25) return;
   const scale = 0.45 / speed;
-  const hit = sweep(pos, { x: vel.x * scale, y: vel.y * scale, z: vel.z * scale });
+  const hit = sweep(pos, { x: vel.x * scale, y: vel.y * scale, z: vel.z * scale }, undefined, conditions.solids);
   if (hit) {
     const n = hit.normal;
     const excess = -(vel.x * n.x + vel.y * n.y + vel.z * n.z) - (0.25 + hit.time);
@@ -165,7 +196,7 @@ function drainOrStarve(mosquito: Mosquito, night: NightState, dt: number, rate: 
 
 /** Reacquire the surface in this Night's ECS, independent of entity ordering. */
 function settle(w: NightWorld, p: PlayerRef): void {
-  move(p.pos, p.vel, 0);
+  moveInBedroom(w.res.conditions, p.pos, p.vel, 0);
   const choice = furniture(w, p.pos, Infinity);
   if (choice) interact(w, p, choice);
 }
@@ -173,8 +204,16 @@ function settle(w: NightWorld, p: PlayerRef): void {
 /** Register the headless-safe logic systems, in tick order. */
 export function registerLogicSystems(world: NightWorld): void {
   if (world.res.night.rest) settle(world, playerState(world)!);
+  let departure: Pos | null = null;
   const adult = (name: string, update: (w: NightWorld, dt: number) => void) =>
-    world.system(name, (w, dt) => { if (!w.res.life) update(w, dt); });
+    world.system(name, (w, dt) => {
+      if (!w.res.life && !departure && !w.res.night.eggSpot && !frozen(w.res.night)) update(w, dt);
+    });
+  const { character, conditions } = world.res;
+  const reflex = hasMutation(character, "reflex");
+  const fur = hasMutation(character, "fur");
+  const sprayDrain = 8 * (hasMutation(character, "resistance") ? 0.25 : 1) *
+    (world.res.colony.skills.has("drugResistance") ? 0.5 : 1);
 
   // The Bedroom's fixed fan drives flight, dust and CO2 from one wind field.
   const fanId = world.query("fan")[0]!;
@@ -183,13 +222,13 @@ export function registerLogicSystems(world: NightWorld): void {
   const blast = { x: 0, y: 0, z: 0 };
   const depth = 1.4;
   const inBlast = (x: number, y: number, z: number) =>
-    y < fp.y && y > fp.y - depth && (x - fp.x) ** 2 + (z - fp.z) ** 2 < fan.radius ** 2;
+    fan.strength > 0 && y < fp.y && y > fp.y - depth && (x - fp.x) ** 2 + (z - fp.z) ** 2 < fan.radius ** 2;
   const drift = { x: 0.06, y: 0, z: 0.02 };
   const carry = 0.24;
 
   adult("fan", (w, dt) => {
     const { night } = w.res;
-    if (frozen(night)) return;
+    if (!conditions.fan) return;
     fan.angle = (fan.angle + fan.angularSpeed * dt * night.worldScale) % (Math.PI * 2);
     const force = fan.strength * 5;
     blast.x = Math.cos(fan.angle) * force;
@@ -212,8 +251,6 @@ export function registerLogicSystems(world: NightWorld): void {
 
   // CO2 trails advect with the air: buoyancy plus the shared wind field.
   adult("plumes", (w, dt) => {
-    const night = w.res.night;
-    if (frozen(night)) return;
     for (const id of w.query("plume")) {
       const plume = w.get<Plume>(id, "plume")!;
       const src = w.get<Pos>(id, "pos")!;
@@ -239,7 +276,6 @@ export function registerLogicSystems(world: NightWorld): void {
   });
   adult("femalePath", (w, dt) => {
     const { night } = w.res;
-    if (frozen(night)) return;
     for (const id of w.query("femalePath")) {
       const path = w.get<FemalePath>(id, "femalePath")!;
       path.t += dt * 1.2 * night.worldScale;
@@ -259,11 +295,12 @@ export function registerLogicSystems(world: NightWorld): void {
     mosquito.escapeTime = Math.max(0, mosquito.escapeTime - dt);
     // Click at the displayed position, before thrust can move the player
     // over a boundary into another interaction. Resolve embedded starts too.
-    if (input.interactPressed && mosquito.landedOn === null && !frozen(night)) {
-      move(pos, vel, 0);
+    if (input.interactPressed && mosquito.landedOn === null) {
+      moveInBedroom(conditions, pos, vel, 0);
       const choice = chooseAction(w, p);
       if (choice) interact(w, p, choice);
-      if (night.eggSpot) return;
+      if (choice?.kind === "escape") departure = { ...pos };
+      if (departure || night.eggSpot) return;
     }
     if (mosquito.landedOn !== null) {
       const anchor = w.get<Pos>(mosquito.landedOn, "pos")!;
@@ -278,17 +315,23 @@ export function registerLogicSystems(world: NightWorld): void {
       vel.y = 0;
       vel.z = 0;
       const pool = w.get<Host>(mosquito.landedOn, "host")?.pool;
-      mosquito.feeding = mosquito.sex === "female" && input.interactHeld && (pool?.remaining ?? 0) > 0;
+      mosquito.feeding = mosquito.sex === "female" && night.blood < night.capacity &&
+        input.interactHeld && (pool?.remaining ?? 0) > 0;
+      if (input.restPressed && canRest(w)) {
+        night.dawn = 0;
+        return;
+      }
       if (input.spacePressed) {
         mosquito.landedOn = null;
         mosquito.feeding = false;
         // Launch away from the actual touch point, including walls and undersides.
         const normal = mosquito.perchNormal;
-        const push = pool ? 2.1 : 1.2;
+        const heavy = night.blood > BLOOD_CAPACITY;
+        const push = (pool ? 2.1 : 1.2) * (reflex ? 1.35 : 1) * (heavy ? 0.65 : 1);
         vel.x = normal.x * push;
         vel.y = normal.y * push;
         vel.z = normal.z * push;
-        if (pool) mosquito.escapeTime = 0.45;
+        if (pool) mosquito.escapeTime = reflex ? 0.8 : 0.45;
       }
       drainOrStarve(mosquito, night, dt, mosquito.sex === "male" ? PASSIVE_DRAIN_MALE : PASSIVE_DRAIN_FEMALE);
       return;
@@ -311,6 +354,7 @@ export function registerLogicSystems(world: NightWorld): void {
     if (!input.brake) vel.y += (Number(input.up) - Number(input.down)) * 1.5 * dt;
 
     const blown = inBlast(pos.x, pos.y, pos.z);
+    if (blown && !input.brake) adapt(w.res.colony, "wings", dt);
     const wind = blown ? blast : drift;
     const windStep = input.brake ? 0 : blown ? mosquito.windMod * dt : dt;
     const drag = Math.max(0, 1 - (input.brake ? 18 : 3) * dt);
@@ -320,8 +364,8 @@ export function registerLogicSystems(world: NightWorld): void {
 
     // Limit only motion into a nearby surface. Gliding along it, leaving
     // it and boosting through a clear opening retain full control.
-    if (!input.boost && !input.brake) easeApproach(pos, vel, mosquito);
-    move(pos, vel, dt);
+    if (!input.boost && !input.brake) easeApproach(pos, vel, mosquito, conditions);
+    moveInBedroom(conditions, pos, vel, dt);
 
     const drainRate =
       (mosquito.sex === "male" ? PASSIVE_DRAIN_MALE : PASSIVE_DRAIN_FEMALE) +
@@ -344,7 +388,7 @@ export function registerLogicSystems(world: NightWorld): void {
       const nx = bx < ROOM.minX + m ? ROOM.minX + m - bx : bx > ROOM.maxX - m ? ROOM.maxX - m - bx : 0;
       const nz = bz < ROOM.minZ + m ? ROOM.minZ + m - bz : bz > ROOM.maxZ - m ? ROOM.maxZ - m - bz : 0;
       const ny = pos.y + o.y > ROOM.height - m ? ROOM.height - m - (pos.y + o.y) : 0;
-      if (!sweep(pos, { x: nx, y: ny, z: nz })) {
+      if (!sweep(pos, { x: nx, y: ny, z: nz }, undefined, conditions.solids)) {
         pos.x += nx;
         pos.y += ny;
         pos.z += nz;
@@ -355,15 +399,25 @@ export function registerLogicSystems(world: NightWorld): void {
     }
   });
 
+  adult("repellent", (w, dt) => {
+    if (!conditions.repellent) return;
+    const { night } = w.res;
+    const p = playerState(w)!;
+    night.spraying = isSprayed(p.pos);
+    if (night.spraying) {
+      adapt(w.res.colony, "resistance", dt);
+      drainOrStarve(p.mosquito, night, dt, sprayDrain);
+    }
+  });
+
   adult("preview", (w) => {
     const p = playerState(w);
     const { night } = w.res;
-    night.action = p && !frozen(night) && !night.eggSpot ? chooseAction(w, p) : null;
+    night.action = p ? chooseAction(w, p) : null;
   });
 
   adult("courtship", (w, dt) => {
     const { night } = w.res;
-    if (frozen(night)) return;
     const p = playerState(w);
     if (!p || p.mosquito.sex !== "male") return;
     const female = w.query("femalePath")[0];
@@ -390,26 +444,33 @@ export function registerLogicSystems(world: NightWorld): void {
     }
   });
 
+  adult("swarm", tickSwarm);
+
   adult("hosts", (w, dt) => {
     const { night } = w.res;
-    if (frozen(night)) return;
     const p = playerState(w);
     for (const id of w.query("host")) {
       const host = w.get<Host>(id, "host")!;
       const landed = p?.mosquito.landedOn === id;
       const onThis = landed && p.mosquito.feeding;
-      const inReach = !!p && (landed || (p.mosquito.escapeTime === 0 &&
-        nearestPerch(w.get<Collider>(id, "collider")!, p.pos, SWAT_RADIUS) !== null));
+      const contact = p && !landed && p.mosquito.escapeTime === 0
+        ? nearestPerch(w.get<Collider>(id, "collider")!, p.pos, SWAT_RADIUS) : null;
+      const inReach = landed || !!(p && contact && reachable(conditions, p.pos, contact));
+      const committed = host.state.swatIn !== null;
       tickHost(host.state, host.kind, {
         feeding: onThis,
         inReach,
         dt: dt * night.worldScale,
-        stealthMod: p ? p.mosquito.stealthMod : 1,
+        stealthMod: (p?.mosquito.stealthMod ?? 1) * (fur && host.kind === "cat" ? 0.55 : 1),
       });
+      if (committed && host.state.swatIn === null && !host.state.swatLanded) adapt(w.res.colony, "reflex", 1);
       if (onThis) {
-        const result = host.pool.drink({ dt, rate: DRINK_RATE * p.mosquito.feedRateMod });
-        night.blood += result.blood;
-        p.mosquito.energy = Math.min(p.mosquito.maxEnergy, p.mosquito.energy + FEED_ENERGY_REGEN * dt);
+        const rate = DRINK_RATE * p.mosquito.feedRateMod;
+        const result = host.pool.drink({ dt: Math.min(dt, (night.capacity - night.blood) / rate), rate });
+        night.blood = Math.min(night.capacity, night.blood + result.blood);
+        if (host.kind === "cat") adapt(w.res.colony, "fur", result.blood);
+        else night.fedOnHuman = true;
+        p.mosquito.energy = Math.min(p.mosquito.maxEnergy, p.mosquito.energy + FEED_ENERGY_REGEN * result.blood / rate);
       }
       if (host.state.swatLanded && p) {
         p.mosquito.alive = false;
@@ -423,6 +484,22 @@ export function registerLogicSystems(world: NightWorld): void {
     if (night.dawn > 0 && night.outcome === "alive") night.dawn -= dt;
   });
 
+  // Once the colony commits to the open pane, travel beyond the Bedroom shell.
+  world.system("departure", (w, dt) => {
+    if (!departure) return;
+    const { night } = w.res;
+    const { pos, mosquito } = playerState(w)!;
+    night.exitProgress = Math.min(1, night.exitProgress + dt / 5);
+    const approach = Math.min(1, night.exitProgress / 0.22);
+    const outside = Math.max(0, Math.min(1, (night.exitProgress - 0.22) / 0.38));
+    pos.x = departure.x + (WINDOW.x - departure.x) * approach;
+    pos.y = departure.y + (WINDOW.y - departure.y) * approach;
+    pos.z = departure.z + (WINDOW.z - departure.z) * approach - outside * 1.8;
+    mosquito.pitch = -0.35 * outside;
+    tickSwarm(w, dt);
+    if (night.exitProgress === 1) night.outcome = "escaped";
+  });
+
   world.system("development", (w, dt) => {
     const { life, input, rng, night } = w.res;
     if (!life || frozen(night)) return;
@@ -431,6 +508,7 @@ export function registerLogicSystems(world: NightWorld): void {
       playerState(w)!.mosquito.alive = false;
       night.outcome = "lostInWater";
     } else if (launch) {
+      if (life.habitat === "drain") adapt(w.res.colony, "gills", 1);
       w.res.life = null;
       playerState(w)!.vel.y = 1.7;
     }
@@ -440,6 +518,7 @@ export function registerLogicSystems(world: NightWorld): void {
     const { input } = w.res;
     input.interactPressed = false;
     input.spacePressed = false;
+    input.restPressed = false;
     input.mouseDX = 0;
     input.mouseDY = 0;
   });

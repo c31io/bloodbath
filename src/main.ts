@@ -3,7 +3,7 @@ import {
   nextCharacter,
   promoteOffspring,
   purchaseSkill,
-  advanceNight,
+  restart,
   type Colony,
 } from "./domain/colony.js";
 import { finishNight, restingAdult, startNight } from "./game/flow.js";
@@ -17,7 +17,7 @@ import { clearSave, loadColony, saveColony } from "./persist.js";
 import { attachInput } from "./game/input.js";
 import { Tutorial } from "./game/tutorial.js";
 import { buildHud, Hud } from "./ui/hud.js";
-import { hideOverlay, showBrood, showHow, showMenu, showNightEnd, showSkills } from "./ui/overlays.js";
+import { hideOverlay, showBrood, showEnding, showHow, showMenu, showNightEnd, showSkills } from "./ui/overlays.js";
 import { Tools } from "./ui/tools.js";
 import { GameView } from "./game/view.js";
 
@@ -55,6 +55,7 @@ attachInput(canvas, input, {
 });
 
 const menuActions = {
+  onEndless: () => startCampaign(true),
   onBegin: () => colony.brood ? chooseOffspring(colony.brood) : beginNight(nextCharacter(colony)),
   onSkills: () => showSkills(colony, onBuySkill, () => showMenu(colony, menuActions)),
   onHow: () => showHow(() => showMenu(colony, menuActions)),
@@ -64,6 +65,18 @@ const menuActions = {
     showMenu(colony, menuActions);
   },
 };
+
+function startCampaign(endless: boolean): void {
+  colony = restart(colony, endless);
+  saveColony(colony);
+  screen = "menu";
+  showMenu(colony, menuActions);
+}
+
+function ending(): void {
+  screen = "between";
+  showEnding(colony, () => startCampaign(false), menuActions.onEndless);
+}
 
 function onBuySkill(id: SkillId): void {
   if (purchaseSkill(colony, SKILL_CATALOG[id])) {
@@ -75,9 +88,15 @@ function onBuySkill(id: SkillId): void {
 function chooseOffspring(brood: OffspringCard[]): void {
   showBrood(brood, colony.night - 1, (offspring) => {
     promoteOffspring(colony, offspring);
-    saveColony(colony, offspring);
-    beginNight(offspring);
-  });
+    if (colony.dynasty.ending) {
+      saveColony(colony);
+      audio.chime();
+      ending();
+    } else {
+      saveColony(colony, offspring);
+      beginNight(offspring);
+    }
+  }, colony);
 }
 
 function beginNight(who: OffspringCard): void {
@@ -97,12 +116,15 @@ function beginNight(who: OffspringCard): void {
 function endNight(): void {
   if (!world || !character) return;
   const result = finishNight(world, colony);
-  if (result.kind !== "lostInWater") advanceNight(colony);
   saveColony(colony);
   screen = "between";
   audio.sync(null);
   const name = character.name;
-  if (result.kind === "survived") {
+  if (colony.dynasty.ending) {
+    if (result.kind === "escaped") audio.chime();
+    else audio.swat();
+    ending();
+  } else if (result.kind === "survived") {
     audio.chime();
     chooseOffspring(result.brood);
   } else {
@@ -184,5 +206,6 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
-showMenu(colony, menuActions);
+if (colony.dynasty.ending) ending();
+else showMenu(colony, menuActions);
 requestAnimationFrame(frame);

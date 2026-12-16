@@ -11,7 +11,10 @@ const planeVertex = `
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }`;
 
-const actionColor = { host: 0xffe5a3, perch: 0x84f5ef, nectar: 0xb6ff91, eggs: 0xdac0ff };
+const actionColor = {
+  host: 0xffe5a3, perch: 0x84f5ef, nectar: 0xb6ff91, eggs: 0xdac0ff,
+  rally: 0xffc268, escape: 0x78ffdb,
+};
 const planeNormal = new THREE.Vector3(0, 0, 1);
 
 /** A small pool of light with an ink keyline: legible on both dark furniture
@@ -58,7 +61,7 @@ export class ActionMark {
     if (action.kind === "host" || action.kind === "perch") {
       mesh.quaternion.setFromUnitVectors(planeNormal, action.normal);
     } else {
-      // Nectar and Egg Spots are anchors, not faces. Keep them readable edge-on.
+      // Keep point targets readable even when approached edge-on.
       mesh.quaternion.copy(camera.quaternion);
     }
   }

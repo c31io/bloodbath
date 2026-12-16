@@ -4,7 +4,12 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { hasMutation } from "../domain/dynasty.js";
 import { BEDROOM, ROOM, SILL } from "./bedroom.js";
+import { BedroomChanges } from "./bedroomChanges.js";
+import { ColonyView } from "./colonyView.js";
+import { WindowView } from "./windowView.js";
+import { swarmSwat } from "./swarm.js";
 import { sweep } from "./collision.js";
 import { collisionWireframe } from "./wireframe.js";
 import { ActionMark, HeatBody, Water, motes } from "./effects.js";
@@ -131,6 +136,10 @@ export class GameView {
   private camera: THREE.PerspectiveCamera;
   private composer: EffectComposer;
   private worldGroup = new THREE.Group();
+  private bedroom = new BedroomChanges(this.worldGroup);
+  private window = new WindowView(this.worldGroup);
+  private colony?: ColonyView;
+  private moon = new THREE.DirectionalLight(0x7d90c8, 0.5);
   private collisionLines?: THREE.LineSegments;
   private glow = glowTexture();
   private mark = new ActionMark();
@@ -162,6 +171,8 @@ export class GameView {
   /** eased pivot-retraction factor: 1 = full body offset, <1 = pulled in
    *  against nearby geometry (model rescaled to hold apparent size) */
   private heroF = 1;
+  private heroSize = 1;
+  private wingLength = 1;
   private heroOffset = new THREE.Vector3();
   private heroMode: "menu" | "fp" | null = null;
   private heroAir = 1; // 1 flying, 0 landed
@@ -177,7 +188,7 @@ export class GameView {
     // camera children to render.
     this.scene.add(this.camera);
     void new GLTFLoader()
-      .loadAsync("models/mosquito.glb")
+      .loadAsync(`${import.meta.env.BASE_URL}models/mosquito.glb`)
       .then((gltf) => {
         this.heroModel = gltf.scene;
         this.heroModel.scale.setScalar(0.2);
@@ -247,9 +258,8 @@ export class GameView {
 
   private buildLights(): void {
     this.scene.add(new THREE.AmbientLight(0x232a45, 0.7));
-    const moon = new THREE.DirectionalLight(0x7d90c8, 0.5);
-    moon.position.set(0, 4, -6);
-    this.scene.add(moon);
+    this.moon.position.set(0, 4, -6);
+    this.scene.add(this.moon);
     const lamp = new THREE.PointLight(0xffa050, 9, 6, 2);
     lamp.position.set(BEDROOM.lamp.anchor.x, BEDROOM.lamp.anchor.y, BEDROOM.lamp.anchor.z);
     this.scene.add(lamp);
@@ -275,23 +285,15 @@ export class GameView {
     const { size, center } = SILL;
     this.box(size.x, size.y, size.z, center.x, center.y, center.z, this.mat(0x35294a));
 
-    // window dressing: lintel over the opening, cross muntins (the posts at
-    // x ±0.8 are its jambs), a faint glass pane, and the night view outside
+    // Fixed lintel and centre post. The right sash is hinged in WindowView.
     const frame = this.mat(0x0c0a14);
     this.box(1.68, 0.08, 0.12, 0, 2.15, -R.z, frame);
     this.box(0.05, 0.74, 0.06, 0, 1.78, -R.z, frame);
-    this.box(1.6, 0.05, 0.06, 0, 1.78, -R.z, frame);
-    const glass = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.6, 0.74),
-      new THREE.MeshBasicMaterial({ color: 0x9db8ff, transparent: true, opacity: 0.06, depthWrite: false }),
-    );
-    glass.position.set(0, 1.78, -R.z - 0.04);
-    this.worldGroup.add(glass);
     const view = new THREE.Mesh(
-      new THREE.PlaneGeometry(12, 7),
+      new THREE.PlaneGeometry(24, 12),
       new THREE.MeshBasicMaterial({ map: nightViewTexture(), fog: false, toneMapped: false }),
     );
-    view.position.set(0, 2.2, -6.5);
+    view.position.set(-1, 2.2, -10.5);
     this.worldGroup.add(view);
     this.box(0.06, 1.3, 0.06, -0.8, 1.6, -R.z + 0.1, this.mat(0x0c0a14));
     this.box(0.06, 1.3, 0.06, 0.8, 1.6, -R.z + 0.1, this.mat(0x0c0a14));
@@ -321,6 +323,7 @@ export class GameView {
     for (const group of [this.nightGroup, this.co2Group]) {
       for (const child of group.children) {
         const o = child as THREE.Mesh | THREE.Points | THREE.Sprite;
+        if (o instanceof THREE.InstancedMesh) o.dispose(); // instance attributes
         if (!(o as THREE.Sprite).isSprite) o.geometry.dispose(); // sprites share geometry
         (o.material as THREE.Material).dispose();
       }
@@ -332,7 +335,9 @@ export class GameView {
     this.plumes.length = this.dust.length = 0;
     this.fan = undefined;
     this.femaleMote = undefined;
-    this.heroF = this.heroAir = 1;
+    this.colony = undefined;
+    this.flapPhase = 0;
+    this.heroF = this.heroAir = this.heroSize = this.wingLength = 1;
   }
 
   private fallback(mesh: THREE.Mesh): THREE.Mesh {
@@ -358,6 +363,9 @@ export class GameView {
   /** Bind live ECS entities to view meshes: Hosts, Heat, Egg Spots, Nectar, airflow, CO2 and the female. */
   bindWorld(world: NightWorld): void {
     this.clearNight();
+    const { conditions, colony, character, swarm } = world.res;
+    this.heroSize = colony.skills.has("rapidDevelopment") ? 0.85 : 1;
+    this.wingLength = hasMutation(character, "wings") ? 1.3 : 1;
     for (const id of world.query("hot")) {
       const pos = world.get<Pos>(id, "pos")!;
       const host = world.get<Host>(id, "host");
@@ -408,6 +416,11 @@ export class GameView {
       this.nightGroup.add(water.mesh);
       this.waters.push(water);
     }
+    const nurseries = this.waters.filter(w => colony.dynasty.occupied[w.spot.habitat] !== undefined);
+    if (swarm.members.length || nurseries.length) {
+      this.colony = new ColonyView(swarm.members.length, nurseries, 0.12 * this.heroSize);
+      this.nightGroup.add(this.colony.bodies);
+    }
 
     if (this.props.size) this.bindProps();
     else for (const id of world.query("plant")) {
@@ -438,9 +451,11 @@ export class GameView {
     const fanId = world.query("fan")[0];
     if (fanId !== undefined) {
       this.fan = world.get<Fan>(fanId, "fan")!;
-      const { points, attributes } = motes(this.fan.dust, this.viewport);
-      this.nightGroup.add(points);
-      this.dust.push(...attributes);
+      if (conditions.fan) {
+        const { points, attributes } = motes(this.fan.dust, this.viewport);
+        this.nightGroup.add(points);
+        this.dust.push(...attributes);
+      }
     }
 
     const female = world.query("femalePath")[0];
@@ -472,6 +487,9 @@ export class GameView {
     this.heroPivot.visible = channels.world && (!life || (life.phase === "emergence" && life.progress >= 0.91));
     this.heatGroup.visible = channels.world || (!!ref && channels.heat && !wireOnly);
     this.co2Group.visible = !!ref && channels.co2 && !wireOnly;
+    this.bedroom.sync(ref ? world : null, t, this.props);
+    this.window.sync(ref ? world : null, t);
+    this.moon.intensity = ref && world?.res.conditions.windowOpen ? 1.3 : 0.5;
     if (ref && world) {
       const { mosquito: m, pos: p } = ref;
       this.camera.rotation.set(m.pitch, m.yaw, m.roll, "YXZ");
@@ -484,10 +502,12 @@ export class GameView {
         if (!fx.body) continue;
         const d = this.camera.position.distanceTo(fx.pos);
         const heat = channels.heat ? Math.max(0, 1 - d / HEAT_RANGE) * fx.hot.strength * pulse : 0;
-        fx.body.update(heat, channels.world, fx.host?.state.swatIn ?? null);
+        const swat = fx.host ? fx.host.state.swatIn ?? swarmSwat(world, fx.host.kind) : null;
+        fx.body.update(heat, channels.world, swat);
       }
 
       if (channels.world) {
+        this.colony?.sync(world, t);
         for (const water of this.waters) {
           water.update(this.camera.position.distanceTo(water.pos), t, action?.id === water.mesh.userData.entity);
         }
@@ -542,20 +562,27 @@ export class GameView {
     const base = mode === "menu" ? 0.35 : 0.5;
     const osc = mode === "menu" ? 0.28 : 0.42;
     const theta = (1 - air) * 0.06 + air * (base + osc * buzz);
-    if (this.heroWingR) this.heroWingR.rotation.z = theta;
-    if (this.heroWingL) this.heroWingL.rotation.z = -theta;
-    if (mode === "fp" && m && vel) {
+    if (this.heroWingR) {
+      this.heroWingR.rotation.z = theta;
+      this.heroWingR.scale.x = this.wingLength;
+    }
+    if (this.heroWingL) {
+      this.heroWingL.rotation.z = -theta;
+      this.heroWingL.scale.x = this.wingLength;
+    }
+    if (world && m && vel) {
       // Trace from the eye outwards so even a thin surface between the eye
       // and the tip retracts the body. Extend smoothly, retract immediately.
       const off = this.heroOffset.set(0, -HERO_BODY.down, -(HERO_BODY.fwd + HERO_BODY.reach))
         .applyQuaternion(this.camera.quaternion);
       const cam = this.camera.position;
       const mg = HERO_BODY.margin;
-      let target = sweep(cam, off)?.time ?? 1;
+      let target = sweep(cam, off, undefined, world.res.conditions.solids)?.time ?? 1;
       if (off.x < 0) target = Math.min(target, (ROOM.minX + mg - cam.x) / off.x);
       if (off.x > 0) target = Math.min(target, (ROOM.maxX - mg - cam.x) / off.x);
-      if (off.z < 0) target = Math.min(target, (ROOM.minZ + mg - cam.z) / off.z);
+      if (off.z < 0 && world.res.night.exitProgress === 0) target = Math.min(target, (ROOM.minZ + mg - cam.z) / off.z);
       if (off.z > 0) target = Math.min(target, (ROOM.maxZ - mg - cam.z) / off.z);
+      if (off.y < 0) target = Math.min(target, (mg - cam.y) / off.y);
       if (off.y > 0) target = Math.min(target, (ROOM.height - mg - cam.y) / off.y);
       target = Math.max(0.04, target);
       this.heroF = Math.min(target, this.heroF + (target - this.heroF) * Math.min(1, dt * 12));
@@ -564,7 +591,7 @@ export class GameView {
       const bob = air * 0.006 * Math.sin(this.flapPhase * Math.PI + 1);
       this.heroPivot.position.set(0, (-HERO_BODY.down - 0.025 * (1 - air) + bob) * k, -HERO_BODY.fwd * k);
       this.heroPivot.rotation.set(0, 0, 0);
-      this.heroModel.scale.setScalar(0.135 * k);
+      this.heroModel.scale.setScalar(0.135 * this.heroSize * k);
       const climb = Math.max(-0.25, Math.min(0.25, vel.y * 0.15)) * air;
       const sway = air * 0.045 * Math.sin(this.flapPhase * Math.PI);
       this.heroModel.rotation.set(-climb + sway * 0.6, Math.PI, sway, "YXZ");

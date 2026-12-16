@@ -2,7 +2,7 @@ import type { World } from "../ecs/ecs.js";
 import { makePool } from "../domain/resources.js";
 import { createHostState } from "../domain/suspicion.js";
 import type { HabitatId } from "../domain/types.js";
-import { makePlume, type EggSpotC, type Pos } from "./components.js";
+import { makePlume, type EggSpotC, type Fan, type Pos } from "./components.js";
 import { BEDROOM, EGG_SPOTS, SILL } from "./bedroom.js";
 import { COLLIDERS, SILL_COLLIDER } from "./collision.js";
 
@@ -43,6 +43,6 @@ export function buildBedroom<R>(world: World<R>): void {
   }
   spawn(SILL.center, [["collider", SILL_COLLIDER]]);
   spawn(BEDROOM.fan.anchor, [["fan", {
-    radius: 0.9, strength: 1.0, angle: 0, angularSpeed: Math.PI, dust: new Float32Array(96 * 3),
-  }]]);
+    radius: 0.9, strength: 0, angle: 0, angularSpeed: 0, dust: new Float32Array(0),
+  } satisfies Fan]]);
 }

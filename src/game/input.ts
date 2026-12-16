@@ -33,6 +33,9 @@ export function attachInput(canvas: HTMLCanvasElement, input: NightInput, hooks:
     }
     if (document.pointerLockElement !== canvas) return;
     switch (e.code) {
+      case "KeyR":
+        if (!e.repeat) input.restPressed = true;
+        break;
       case "KeyW":
         input.forward = true;
         break;

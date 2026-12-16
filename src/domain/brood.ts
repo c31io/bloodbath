@@ -2,6 +2,7 @@ import { TRAITS, type HabitatId, type OffspringCard, type Rarity, type SpotQuali
 
 export const BLOOD_PER_CARD = 0.5;
 export const BROOD_MAX = 6;
+export const BLOOD_CAPACITY = (BROOD_MAX - 1) * BLOOD_PER_CARD;
 
 /** Rarity ceiling each Egg Spot quality allows. */
 export const SPOT_CEILING: Record<SpotQuality, Rarity> = {
@@ -38,24 +39,25 @@ const SPECIES = [
 const TRAIT_IDS = Object.keys(TRAITS) as TraitId[];
 
 /** Current Offspring choices, shared by the live gauge and the final Brood. */
-export function broodSize(blood: number): number {
-  return blood > 0 ? Math.min(BROOD_MAX, 1 + Math.floor(blood / BLOOD_PER_CARD)) : 0;
+export function broodSize(blood: number, capacity = BLOOD_CAPACITY): number {
+  return blood > 0 ? 1 + Math.floor(Math.min(blood, capacity) / BLOOD_PER_CARD) : 0;
 }
 
 export interface BroodParams {
   habitat: HabitatId;
   blood: number;
+  capacity?: number;
   ceiling: Rarity;
   rng: () => number;
 }
 
 /**
  * Draw the Brood: N pre-sexed Offspring choices.
- * N = 1 + blood/BLOOD_PER_CARD, capped at BROOD_MAX. Never all-male when N >= 2.
+ * Each full half milliliter up to capacity earns one more choice. Never all-male when N >= 2.
  * Rarity never exceeds the Egg Spot ceiling; non-plain cards carry one trait.
  */
-export function drawBrood({ habitat, blood, ceiling, rng }: BroodParams): OffspringCard[] {
-  const n = broodSize(blood);
+export function drawBrood({ habitat, blood, capacity, ceiling, rng }: BroodParams): OffspringCard[] {
+  const n = broodSize(blood, capacity);
   const cards: OffspringCard[] = [];
   for (let i = 0; i < n; i++) {
     const roll = rng();

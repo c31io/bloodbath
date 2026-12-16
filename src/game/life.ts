@@ -42,11 +42,12 @@ export interface Life extends Swimmer {
   /** Seconds of invulnerability after injury. */
   hurt: number;
   accelerated: boolean;
+  deepBreath: boolean;
 }
 
-export function awaken(habitat: HabitatId, accelerated: boolean): Life {
+export function awaken(habitat: HabitatId, accelerated: boolean, deepBreath: boolean): Life {
   return {
-    habitat, accelerated, phase: "egg", age: 0, progress: 0,
+    habitat, accelerated, deepBreath, phase: "egg", age: 0, progress: 0,
     x: 8, y: 0.45, vx: 0, vy: 0, air: 1, health: 1, hurt: 0,
     instar: 1, molt: 0, eaten: 0, needed: accelerated ? 6 : 12,
     food: [], predator: null, rival: null, current: 0, warning: Infinity,
@@ -83,7 +84,7 @@ function swim(life: Life, input: NightInput, dt: number): void {
   const stroke = (pupa ? 4 : 3.6) + 0.8 * Math.sin(life.age * 14);
   life.current = life.habitat === "drain" ? 2.5 * Math.sin(life.age * 1.15 + life.y * 0.4) : 0;
   const response = 1 - Math.exp(-dt * 11);
-  life.vx += (dx * stroke + life.current - life.vx) * response;
+  life.vx += (dx * stroke + life.current * (life.deepBreath ? 0.4 : 1) - life.vx) * response;
   life.vy += ((dy ? dy * stroke : pupa ? -1.65 : -0.18) - life.vy) * response;
   life.x = clamp(life.x + life.vx * dt, 0.45, 15.55);
   life.y = clamp(life.y + life.vy * dt, 0.35, 7.6);
@@ -129,7 +130,7 @@ function injure(life: Life): void {
 
 function survive(life: Life, dt: number): void {
   life.hurt = Math.max(0, life.hurt - dt);
-  life.air = clamp(life.air + (life.y <= 0.6 ? 1.3 : -0.1) * dt, 0, 1);
+  life.air = clamp(life.air + (life.y <= 0.6 ? 1.3 : life.deepBreath ? -0.05 : -0.1) * dt, 0, 1);
   if (!life.air) injure(life);
   life.warning -= dt;
   if (life.warning <= 0) {

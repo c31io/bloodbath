@@ -1,4 +1,7 @@
-import type { Host, Pos } from "./components.js";
+import { flightReady, THRESHOLDS } from "../domain/dynasty.js";
+import { BEDROOM } from "./bedroom.js";
+import type { EggSpotC, Host, Pos } from "./components.js";
+import { NET, WINDOW } from "./conditions.js";
 import { playerState, posOf, type NightInput, type NightWorld, type PlayerRef } from "./night.js";
 
 /** Point the first Night toward a real trail or Egg Spot without a map. */
@@ -6,6 +9,10 @@ function direction(world: NightWorld, p: PlayerRef, component: "plume" | "eggSpo
   let nearest: Pos | undefined;
   let distance = Infinity;
   for (const id of world.query(component)) {
+    if (component === "eggSpot") {
+      const { habitat, used } = world.get<EggSpotC>(id, component)!;
+      if (used || world.res.colony.dynasty.occupied[habitat]) continue;
+    }
     const at = posOf(world, id);
     const d = Math.hypot(at.x - p.pos.x, at.y - p.pos.y, at.z - p.pos.z);
     if (d < distance) {
@@ -13,7 +20,10 @@ function direction(world: NightWorld, p: PlayerRef, component: "plume" | "eggSpo
       distance = d;
     }
   }
-  if (!nearest) return "";
+  return nearest ? bearing(p, nearest) : "";
+}
+
+function bearing(p: PlayerRef, nearest: Pos): string {
   const dx = nearest.x - p.pos.x, dz = nearest.z - p.pos.z;
   const turn = Math.atan2(-dx, -dz) - p.mosquito.yaw;
   if (Math.cos(turn) < -0.75) return "behind you";
@@ -35,12 +45,34 @@ export class Tutorial {
   }
 
   hint(world: NightWorld): string {
-    const { colony, night } = world.res;
-    if (colony.night !== 1 || colony.generation !== 1 || night.eggSpot) return "";
-    if (night.sex === "male") return "Sip Nectar, then mirror her flight to complete Courtship.";
+    const { colony, night, conditions } = world.res;
     const p = playerState(world);
-    if (!p) return "";
+    if (!p || night.eggSpot || night.exitProgress) return "";
     const landed = p.mosquito.landedOn;
+    if (night.spraying) return "Repellent drains Energy. Rise above the green cloud.";
+    if (colony.night !== 1 || colony.generation !== 1) {
+      const d = colony.dynasty;
+      if (landed !== null || night.action?.kind === "host" || night.action?.kind === "eggs") return "";
+      if (conditions.windowOpen && !flightReady(colony) && (night.rallied || d.rallies >= 2)) {
+        return "The colony is not ready. Fumigation comes at dawn.";
+      }
+      if (conditions.windowOpen || (!d.endless && colony.night >= 24 && !night.rallied && d.rallies < 2)) {
+        return `Right window pane ${bearing(p, WINDOW)} · click nearby to ${d.rallies === 2 ? "escape" : "rally"}.`;
+      }
+      if (night.rallied) return "Rally recorded. Perch on furniture and press R to rest.";
+      if (night.blood > 0) {
+        const next = direction(world, p, "eggSpot");
+        return next ? `Unoccupied Egg Spot ${next} · look for ripples.` : "";
+      }
+      if (night.sex === "male") return "Sip Nectar, then mirror her flight to complete Courtship.";
+      if (conditions.fan && d.heritage.wings < THRESHOLDS.wings) {
+        return `Fly under the fan ${bearing(p, BEDROOM.fan.anchor)} without braking.`;
+      }
+      if (conditions.net && p.pos.x < NET.gap.x) return `Gold gap ${bearing(p, NET.gap)} · enter above the headboard.`;
+      if (conditions.blanket) return `Exposed face ${bearing(p, BEDROOM.bed.breath)} · or follow CO2 to the cat.`;
+      return "";
+    }
+    if (night.sex === "male") return "Sip Nectar, then mirror her flight to complete Courtship.";
     const host = landed === null ? undefined : world.get<Host>(landed, "host");
     if (host) {
       if (host.state.swatIn !== null) return "Fly clear of the Host before the Swat lands.";

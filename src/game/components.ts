@@ -1,6 +1,6 @@
 import type { BloodPool } from "../domain/resources.js";
 import type { HostKind, HostState } from "../domain/suspicion.js";
-import type { Sex, SpotQuality } from "../domain/types.js";
+import type { HabitatId, Sex, SpotQuality } from "../domain/types.js";
 
 export interface Pos {
   x: number;
@@ -49,6 +49,7 @@ export interface Hot {
 }
 
 export interface EggSpotC {
+  habitat: HabitatId;
   quality: SpotQuality;
   used: boolean;
 }

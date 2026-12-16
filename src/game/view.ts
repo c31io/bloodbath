@@ -4,7 +4,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { BEDROOM, ROOM, SILL, type RoomObject } from "./bedroom.js";
+import { BEDROOM, ROOM, SILL } from "./bedroom.js";
 import { sweep } from "./collision.js";
 import { collisionWireframe } from "./wireframe.js";
 import { ActionMark, HeatBody, Water, motes } from "./effects.js";
@@ -340,13 +340,6 @@ export class GameView {
     return mesh;
   }
 
-  private rowFor(pos: Pos): RoomObject | undefined {
-    for (const row of Object.values(BEDROOM) as RoomObject[]) {
-      if (Math.hypot(row.anchor.x - pos.x, row.anchor.y - pos.y, row.anchor.z - pos.z) < 0.01) return row;
-    }
-    return undefined;
-  }
-
   /** Either the models or the Night can arrive first. Only bind the latest
    * Night and keep a single shader and rest pose per loaded model. */
   private bindProps(): void {
@@ -359,9 +352,6 @@ export class GameView {
         this.bodies.set(fx.file, body);
       }
       fx.body = body;
-    }
-    for (const water of this.waters) {
-      if (water.file) water.fit(this.props.get(water.file)!);
     }
   }
 
@@ -413,7 +403,7 @@ export class GameView {
     for (const id of world.query("eggSpot")) {
       const spot = world.get<EggSpotC>(id, "eggSpot")!;
       const pos = world.get<Pos>(id, "pos")!;
-      const water = new Water(spot, pos, this.rowFor(pos)?.model?.file);
+      const water = new Water(spot, pos);
       water.mesh.userData.entity = id;
       this.nightGroup.add(water.mesh);
       this.waters.push(water);
@@ -477,7 +467,9 @@ export class GameView {
     const t = performance.now() / 1000;
     const ref = world ? playerState(world) : null;
     const wireOnly = !channels.world && this.collisionLines?.visible;
-    this.worldGroup.visible = this.heroPivot.visible = channels.world;
+    const life = world?.res.life;
+    this.worldGroup.visible = channels.world;
+    this.heroPivot.visible = channels.world && (!life || (life.phase === "emergence" && life.progress >= 0.91));
     this.heatGroup.visible = channels.world || (!!ref && channels.heat && !wireOnly);
     this.co2Group.visible = !!ref && channels.co2 && !wireOnly;
     if (ref && world) {
@@ -509,7 +501,7 @@ export class GameView {
       }
 
       if (this.fan && this.fanBlades) this.fanBlades.rotation.y = this.fan.angle;
-      this.updateHero(dt, t, world, m, ref.vel);
+      if (this.heroPivot.visible) this.updateHero(dt, t, world, m, ref.vel);
     } else {
       if (this.hot.length) this.clearNight();
       this.idleAngle += dt * 0.12;

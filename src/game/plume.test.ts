@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { FOUNDER_CARD, newColony } from "../domain/colony.js";
 import type { Plume } from "./components.js";
-import { startNight } from "./flow.js";
+import { inFlight } from "./flight.fixture.js";
 import { findFirst, tickWorld, type NightWorld } from "./night.js";
 
 const FAIR_RNG = () => 0.5;
 
 describe("the CO2 plume", () => {
   it("advects with the air and rises, once particles have spawned", () => {
-    const world: NightWorld = startNight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
+    const world: NightWorld = inFlight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
     const id = findFirst(world, "plume");
     const plume = world.get<Plume>(id, "plume")!;
 

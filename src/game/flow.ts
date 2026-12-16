@@ -7,13 +7,15 @@ import {
   type Colony,
 } from "../domain/colony.js";
 import type { OffspringCard, SpotQuality, TraitId } from "../domain/types.js";
-import { BEDROOM } from "./bedroom.js";
+import { BEDROOM, EGG_SPOTS } from "./bedroom.js";
+import { awaken } from "./life.js";
 import { buildBedroom } from "./spawn.js";
 import { makePlume, type Mosquito, type Mods } from "./components.js";
 import { registerLogicSystems } from "./systems.js";
 import {
   DAWN_SECONDS,
   nightInput,
+  playerState,
   type NightInput,
   type NightResources,
   type NightState,
@@ -36,7 +38,12 @@ export function startNight(colony: Colony, character: OffspringCard, opts: Start
 
   const mods = computeMods(character, colony);
   const player = world.entity();
-  world.add(player, "pos", { x: 0, y: 1.5, z: 0 });
+  const origin = EGG_SPOTS[character.habitat].anchor;
+  const rest = character.rest;
+  const pos = rest
+    ? { x: rest.x, y: rest.y, z: rest.z }
+    : { x: origin.x, y: origin.y + 0.12, z: origin.z };
+  world.add(player, "pos", pos);
   world.add(player, "vel", { x: 0, y: 0, z: 0 });
   const mosquito: Mosquito = {
     sex: character.sex,
@@ -47,8 +54,8 @@ export function startNight(colony: Colony, character: OffspringCard, opts: Start
     escapeTime: 0,
     feeding: false,
     alive: true,
-    yaw: 0,
-    pitch: 0,
+    yaw: rest?.yaw ?? Math.atan2(pos.x, pos.z),
+    pitch: rest?.pitch ?? 0.12,
     roll: 0,
     ...mods,
   };
@@ -62,16 +69,15 @@ export function startNight(colony: Colony, character: OffspringCard, opts: Start
     world.add(female, "plume", makePlume(BEDROOM.femaleCenter.anchor, 0.8));
   }
 
+  world.res.life = rest ? null : awaken(character.habitat, colony.skills.has("rapidDevelopment"));
   world.res.input = opts.input ?? nightInput();
   world.res.night = {
     sex: character.sex,
     action: null,
     blood: 0,
-    laidEggs: false,
-    voluntaryEnd: false,
+    eggSpot: null,
+    rest: rest ?? null,
     sips: 0,
-    spotCeiling: null,
-    brood: null,
     courtship: { active: false, resonance: 0, within: false, timeWithin: 0, timeTotal: 0 },
     outcome: "alive",
     dawn: DAWN_SECONDS,
@@ -106,12 +112,13 @@ export type NightResult =
   | { kind: "swatted"; collapsed: boolean }
   | { kind: "starved"; collapsed: boolean }
   | { kind: "mated"; sp: number; collapsed: boolean }
-  | { kind: "maleSurvived" };
+  | { kind: "lostInWater"; collapsed: boolean }
+  | { kind: "rested" };
 
 /** Close the Night and apply every colony consequence. */
 export function finishNight(world: NightWorld, colony: Colony): NightResult {
-  const { night, rng, character } = world.res;
-  if (night.outcome === "swatted" || night.outcome === "starved") {
+  const { night, rng } = world.res;
+  if (night.outcome === "swatted" || night.outcome === "starved" || night.outcome === "lostInWater") {
     const { collapsed } = killMosquito(colony);
     return { kind: night.outcome, collapsed };
   }
@@ -122,15 +129,18 @@ export function finishNight(world: NightWorld, colony: Colony): NightResult {
     const { collapsed } = killMosquito(colony);
     return { kind: "mated", sp, collapsed };
   }
-  if (night.sex === "female") {
-    // she survived: she rejoins the colony pool and her Brood is drawn
-    returnToRoster(colony, character);
-    const ceiling: SpotQuality = night.spotCeiling ?? "plain";
-    const brood = drawBrood({ blood: night.blood, ceiling, rng });
-    return { kind: "survived", brood, spotCeiling: ceiling };
-  }
-  // a male who never mated rejoins the roster
-  returnToRoster(colony, character);
-  return { kind: "maleSurvived" };
+  returnToRoster(colony, restingAdult(world));
+  if (!night.eggSpot) return { kind: "rested" };
+  const ceiling = EGG_SPOTS[night.eggSpot].quality;
+  const brood = drawBrood({ habitat: night.eggSpot, blood: night.blood, ceiling, rng });
+  colony.brood = brood;
+  return { kind: "survived", brood, spotCeiling: ceiling };
+}
+
+/** At dawn, use the last perch, or settle near the final position if still flying. */
+export function restingAdult(world: NightWorld): OffspringCard {
+  const { character, night } = world.res;
+  const { pos, mosquito } = playerState(world)!;
+  return { ...character, rest: night.rest ?? { ...pos, yaw: mosquito.yaw, pitch: mosquito.pitch } };
 }
 

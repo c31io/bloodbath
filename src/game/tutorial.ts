@@ -36,7 +36,7 @@ export class Tutorial {
 
   hint(world: NightWorld): string {
     const { colony, night } = world.res;
-    if (colony.night !== 1 || colony.generation !== 1 || night.laidEggs) return "";
+    if (colony.night !== 1 || colony.generation !== 1 || night.eggSpot) return "";
     if (night.sex === "male") return "Sip Nectar, then mirror her flight to complete Courtship.";
     const p = playerState(world);
     if (!p) return "";

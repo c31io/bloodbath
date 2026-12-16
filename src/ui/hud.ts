@@ -2,6 +2,7 @@ import { DAWN_SECONDS, playerState, type NightWorld } from "../game/night.js";
 import type { Colony } from "../domain/colony.js";
 import type { HostState } from "../domain/suspicion.js";
 import type { EggSpotC, Host } from "../game/components.js";
+import { HABITATS } from "../game/life.js";
 import { BLOOD_PER_CARD, BROOD_MAX, broodSize } from "../domain/brood.js";
 
 export interface HudRefs {
@@ -112,7 +113,7 @@ export class Hud {
       const choices = broodSize(night.blood);
       const remaining = choices * BLOOD_PER_CARD - night.blood;
       this.refs.bloodFill.style.width = `${Math.min(100, night.blood / ((BROOD_MAX - 1) * BLOOD_PER_CARD) * 100)}%`;
-      this.refs.brood.textContent = choices === BROOD_MAX
+      this.refs.brood.textContent = !choices ? "Feed to begin a Brood" : choices === BROOD_MAX
         ? `${choices} Offspring · Full Brood`
         : `${choices} Offspring · ${(Math.ceil(remaining * 100) / 100).toFixed(2)} ml to next`;
     }
@@ -150,8 +151,9 @@ export class Hud {
         case "perch": prompt = "Click to perch"; break;
         case "nectar": prompt = "Click to sip Nectar"; break;
         case "eggs": {
-          const { quality } = world.get<EggSpotC>(action.id, "eggSpot")!;
-          prompt = `Click to lay eggs · ${quality} potential`;
+          const { quality, habitat } = world.get<EggSpotC>(action.id, "eggSpot")!;
+          const spot = HABITATS[habitat];
+          prompt = `Click to lay eggs · ${spot.name} · ${quality} potential\n${spot.description}`;
           break;
         }
       }

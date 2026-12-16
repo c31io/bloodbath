@@ -2,6 +2,7 @@ import { SKILL_CATALOG, type SkillId } from "../domain/skills.js";
 import { TRAITS, type OffspringCard, type Rarity } from "../domain/types.js";
 import type { Colony } from "../domain/colony.js";
 import type { NightResult } from "../game/flow.js";
+import { HABITATS } from "../game/life.js";
 
 const RARITY_LABEL: Record<Rarity, string> = {
   plain: "plain",
@@ -45,9 +46,10 @@ export function showMenu(colony: Colony, actions: MenuActions): void {
   panel.innerHTML = `
     <h1>BLOODBATH</h1>
     <p class="sub">a mosquito simulator</p>
-    <p class="stats">Night ${colony.night} · Generation ${colony.generation} · Colony ${colony.population} · SP ${colony.sp}</p>
+    <p class="stats">Night ${colony.night} · Generation ${colony.generation} · Population ${colony.population} · ${colony.sp} Skill Points</p>
   `;
-  panel.appendChild(button("Begin the Night", actions.onBegin, "primary"));
+  const begin = colony.brood ? "Choose an Offspring" : colony.roster[0]?.rest ? "Return to the Bedroom" : "Begin as an egg";
+  panel.appendChild(button(begin, actions.onBegin, "primary"));
   panel.appendChild(button("Skills", actions.onSkills));
   panel.appendChild(button("How to play", actions.onHow));
   panel.appendChild(button("Forget this bloodline", actions.onReset, "danger"));
@@ -60,10 +62,12 @@ export function showHow(onClose: () => void): void {
   panel.className = "panel";
   panel.innerHTML = `
     <h2>How to play</h2>
-    <p>Click to fly. Steer with the mouse, fly with <b>W</b>, strafe with <b>A / D</b>, brake with <b>S</b>. <b>Space</b> rises or takes off; <b>C</b> descends. You slow near surfaces unless you hold <b>Shift</b> to boost.</p>
+    <p><b>Egg:</b> click when the shell thins. As a larva, swim with <b>A / D</b>, dive with <b>S</b> to collect glowing food and rise with <b>W</b> for air. Avoid red predators. Eating helps you heal and molt.</p>
+    <p><b>Pupa:</b> you float and no longer feed. Dive when the surface stirs, then rise to emerge. Press <b>Space</b> when your wings are ready.</p>
+    <p><b>The Night:</b> steer with the mouse, fly with <b>W</b>, strafe with <b>A / D</b>, brake with <b>S</b>. <b>Space</b> rises or takes off; <b>C</b> descends. You slow near surfaces unless you hold <b>Shift</b> to boost.</p>
     <p>Follow <b>CO2</b> trails to a Host. <b>Heat</b> outlines warm surfaces, including decoys. Watch the dust to avoid the fan. Click to use the marked surface.</p>
     <p><b>Feeding Run:</b> land on a Host and hold to feed. Staying close raises Suspicion. When the Host moves to Swat, press <b>Space</b> and fly away. Perch at a distance to let Suspicion fall.</p>
-    <p>Each extra 0.5 ml adds an Offspring choice, up to six. Follow ripples to an Egg Spot and click to lay. Its quality limits the Brood’s rarity.</p>
+    <p>Each extra 0.5 ml adds an Offspring choice, up to six. Follow ripples to an Egg Spot and click to lay. Its quality limits rarity; its water is where the next Offspring grows. No eggs by dawn means no Brood. Surviving adults return to their perch.</p>
     <p><b>Courtship:</b> sip Nectar, find the glowing female and mirror her flight. Success pays Skill Points and costs one Population.</p>
     <p><b>\`</b> opens the developer instruments.</p>
   `;
@@ -82,7 +86,7 @@ export function showSkills(colony: Colony, onBuy: (id: SkillId) => void, onClose
     const owned = colony.skills.has(def.id);
     row.innerHTML = `<div><b>${def.name}</b><span class="desc">${def.description}</span></div>`;
     const afford = colony.sp >= def.cost && !owned;
-    row.appendChild(button(owned ? "known" : `${def.cost} SP`, () => onBuy(def.id), afford ? "primary" : "ghost"));
+    row.appendChild(button(owned ? "known" : `${def.cost} Skill Points`, () => onBuy(def.id), afford ? "primary" : "ghost"));
     if (owned) row.querySelector("button")!.disabled = true;
     panel.appendChild(row);
   }
@@ -94,7 +98,9 @@ export function showBrood(brood: OffspringCard[], nightNumber: number, onPick: (
   const el = overlay();
   const panel = document.createElement("div");
   panel.className = "panel";
+  const spot = HABITATS[brood[0]!.habitat];
   panel.innerHTML = `<h2>The Brood</h2><p class="stats">Choose one Offspring for Night ${nightNumber + 1} · +1 Population</p>
+    <p>Hatch in the ${spot.name.toLowerCase()}<br>${spot.description}</p>
     ${nightNumber === 1 ? "<p>♀ Feeding Run · grow the Population<br>♂ Courtship · earn Skill Points at the cost of one Population</p>" : ""}`;
   const row = document.createElement("div");
   row.className = "cards";
@@ -140,14 +146,18 @@ export function showNightEnd(result: NightResult, colony: Colony, characterName:
       title = "A dance, then dust";
       body = `${characterName} pays the colony ${result.sp} Skill Points with his life.`;
       break;
-    case "maleSurvived":
-      title = "He sees another dawn";
-      body = "No courtship tonight. The colony holds its breath.";
+    case "lostInWater":
+      title = "Lost beneath the surface";
+      body = result.collapsed ? "Dynasty Collapse. A new egg awaits in the drinking glass." : "The colony carries on. Return to the surface for air and dive when the water stirs.";
+      break;
+    case "rested":
+      title = "Dawn breaks";
+      body = `${characterName} returns to rest. No Brood this Night.`;
       break;
   }
   panel.innerHTML = `
     <h2>${title}</h2>
-    <p class="stats">Night ${colony.night} · Generation ${colony.generation} · Colony ${colony.population} · SP ${colony.sp}</p>
+    <p class="stats">Night ${colony.night} · Generation ${colony.generation} · Population ${colony.population} · ${colony.sp} Skill Points</p>
     <p>${body}</p>
   `;
   panel.appendChild(button("Continue", onContinue, "primary"));

@@ -14,6 +14,7 @@ import {
 
 const card = (over: Partial<OffspringCard> = {}): OffspringCard => ({
   id: crypto.randomUUID(),
+  habitat: "glass",
   name: "Aedes",
   sex: "female",
   rarity: "plain",

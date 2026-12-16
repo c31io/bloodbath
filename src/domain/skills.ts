@@ -22,6 +22,12 @@ export const SKILL_CATALOG: Record<SkillId, SkillDef & { id: SkillId }> = {
     cost: 2,
     description: "CO2 plumes read brighter and farther",
   },
+  rapidDevelopment: {
+    id: "rapidDevelopment",
+    name: "Rapid Development",
+    cost: 4,
+    description: "Develop twice as fast in water and need half as much food to molt",
+  },
   deepDrill: {
     id: "deepDrill",
     name: "Deep Drill",

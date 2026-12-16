@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { SWAT_DELAY, type HostKind } from "../domain/suspicion.js";
+import { EGG_SPOTS } from "./bedroom.js";
 import type { EggSpotC, Plume, Pos } from "./components.js";
 import type { NightAction } from "./night.js";
 
@@ -150,8 +151,9 @@ export class Water {
   private opacity = { value: 0 };
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
 
-  constructor(readonly spot: EggSpotC, readonly pos: Pos, readonly file?: string) {
+  constructor(readonly spot: EggSpotC, readonly pos: Pos) {
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.ShaderMaterial({
+      defines: spot.habitat === "drain" ? { DRAIN: 1 } : {},
       uniforms: { tint: { value: new THREE.Color(spotColor[spot.quality]) }, phase: this.phase, opacity: this.opacity },
       vertexShader: planeVertex,
       fragmentShader: `
@@ -162,31 +164,26 @@ export class Water {
           float d = length(local);
           float w = max(0.015, fwidth(d));
           float rim = 1.0 - smoothstep(0.035, 0.035 + w, abs(d - 0.91));
-          float wave = abs(fract(d * 2.0 - phase + 0.5) - 0.5);
+          #ifdef DRAIN
+            float wave = abs(fract(d * 2.0 + phase + atan(local.y, local.x) / 3.141593) - 0.5);
+          #else
+            float wave = abs(fract(d * 2.0 - phase + 0.5) - 0.5);
+          #endif
           float crest = (1.0 - smoothstep(0.02, 0.02 + 2.0 * w, wave)) * sin(3.5 * min(d, 0.89));
           vec3 water = mix(tint, vec3(0.5, 0.87, 1.0), 0.68);
-          gl_FragColor = vec4(tint * rim + water * (0.12 + 0.85 * crest), opacity * (1.0 - smoothstep(0.91, 1.0, d)));
+          vec3 color = water * 0.18 + opacity * (tint * rim + water * 0.85 * crest);
+          gl_FragColor = vec4(color, (0.48 + opacity * 0.52) * (1.0 - smoothstep(0.94, 1.0, d)));
         }`,
-      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     }));
     this.mesh.position.copy(pos);
     this.mesh.rotation.x = -Math.PI / 2;
-    this.mesh.scale.setScalar(0.28);
-  }
-
-  /** Centre on the vessel's lip, not the Egg Spot interaction anchor. */
-  fit(vessel: THREE.Object3D): void {
-    const bounds = new THREE.Box3().setFromObject(vessel);
-    bounds.getCenter(this.mesh.position);
-    this.mesh.position.y = bounds.max.y - 0.003;
-    this.mesh.scale.setScalar(Math.min(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z));
+    this.mesh.scale.setScalar(EGG_SPOTS[spot.habitat].diameter);
   }
 
   update(distance: number, t: number, selected: boolean): void {
-    this.mesh.visible = !this.spot.used && distance < 2.6;
-    if (!this.mesh.visible) return;
+    this.opacity.value = this.spot.used ? 0 : selected ? 0.95 : Math.max(0, 1 - distance / 2.6) * 0.75;
     this.phase.value = t * 0.82;
-    this.opacity.value = selected ? 0.95 : (1 - distance / 2.6) * 0.75;
   }
 }
 

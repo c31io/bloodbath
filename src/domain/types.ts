@@ -19,6 +19,16 @@ export const TRAITS: Record<TraitId, Trait> = {
   tough: { id: "tough", name: "Tough wings", description: "Wind pushes you 30% less" },
 };
 
+export type HabitatId = "glass" | "saucer" | "bowl" | "drain" | "vase";
+
+export interface Rest {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
 /** One drawn Offspring: the next playable mosquito. */
 export interface OffspringCard {
   id: string;
@@ -26,6 +36,9 @@ export interface OffspringCard {
   sex: Sex;
   rarity: Rarity;
   trait: TraitId | null;
+  habitat: HabitatId;
+  /** Only adults have a resting place. Never persist ECS entity IDs. */
+  rest?: Rest;
 }
 
 export type SpotQuality = "plain" | "ember" | "royal";
@@ -37,4 +50,4 @@ export interface SkillDef {
   description: string;
 }
 
-export type SkillId = "stealthFlight" | "drugResistance" | "keenSense" | "deepDrill";
+export type SkillId = "stealthFlight" | "drugResistance" | "keenSense" | "deepDrill" | "rapidDevelopment";

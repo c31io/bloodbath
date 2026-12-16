@@ -1,8 +1,9 @@
 import type { World } from "../ecs/ecs.js";
 import { makePool } from "../domain/resources.js";
 import { createHostState } from "../domain/suspicion.js";
-import { makePlume, type Pos } from "./components.js";
-import { BEDROOM, SILL } from "./bedroom.js";
+import type { HabitatId } from "../domain/types.js";
+import { makePlume, type EggSpotC, type Pos } from "./components.js";
+import { BEDROOM, EGG_SPOTS, SILL } from "./bedroom.js";
 import { COLLIDERS, SILL_COLLIDER } from "./collision.js";
 
 /** Spawn every static Bedroom entity. Hosts own their body surfaces. */
@@ -29,9 +30,10 @@ export function buildBedroom<R>(world: World<R>): void {
   spawn(BEDROOM.phone.anchor, [["hot", { strength: 0.5, body: BEDROOM.phone.body }]]);
   spawn(BEDROOM.laptop.anchor, [["hot", { strength: 0.8, body: BEDROOM.laptop.body }]]);
 
-  spawn(BEDROOM.vaseSpot.anchor, [["eggSpot", { quality: "ember", used: false }]]);
-  spawn(BEDROOM.bowlSpot.anchor, [["eggSpot", { quality: "royal", used: false }]]);
-  spawn(BEDROOM.drainSpot.anchor, [["eggSpot", { quality: "plain", used: false }]]);
+  for (const habitat of Object.keys(EGG_SPOTS) as HabitatId[]) {
+    const { anchor, quality } = EGG_SPOTS[habitat];
+    spawn(anchor, [["eggSpot", { habitat, quality, used: false } satisfies EggSpotC]]);
+  }
   spawn(BEDROOM.pottedPlant.anchor, [["plant", { sips: 0 }]]);
   spawn(BEDROOM.windowsillPlant.anchor, [["plant", { sips: 0 }]]);
 

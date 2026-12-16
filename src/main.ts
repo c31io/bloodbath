@@ -6,7 +6,9 @@ import {
   advanceNight,
   type Colony,
 } from "./domain/colony.js";
-import { finishNight, startNight } from "./game/flow.js";
+import { finishNight, restingAdult, startNight } from "./game/flow.js";
+import { AquaticView } from "./game/aquatic.js";
+import { Growth } from "./ui/growth.js";
 import { nightInput, playerState, type NightWorld } from "./game/night.js";
 import { SKILL_CATALOG, type SkillId } from "./domain/skills.js";
 import type { OffspringCard } from "./domain/types.js";
@@ -23,6 +25,9 @@ const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
 const hudRoot = document.querySelector<HTMLDivElement>("#hud")!;
 
 const view = new GameView(canvas);
+const water = document.querySelector<HTMLCanvasElement>("#aquatic")!;
+const aquatic = new AquaticView(water);
+const growth = new Growth(document.querySelector<HTMLDivElement>("#growth")!);
 const audio = new BuzzAudio();
 const hud = new Hud(buildHud(hudRoot));
 let tutorial: Tutorial;
@@ -50,7 +55,7 @@ attachInput(canvas, input, {
 });
 
 const menuActions = {
-  onBegin: () => beginNight(nextCharacter(colony)),
+  onBegin: () => colony.brood ? chooseOffspring(colony.brood) : beginNight(nextCharacter(colony)),
   onSkills: () => showSkills(colony, onBuySkill, () => showMenu(colony, menuActions)),
   onHow: () => showHow(() => showMenu(colony, menuActions)),
   onReset: () => {
@@ -67,6 +72,14 @@ function onBuySkill(id: SkillId): void {
   }
 }
 
+function chooseOffspring(brood: OffspringCard[]): void {
+  showBrood(brood, colony.night - 1, (offspring) => {
+    promoteOffspring(colony, offspring);
+    saveColony(colony, offspring);
+    beginNight(offspring);
+  });
+}
+
 function beginNight(who: OffspringCard): void {
   audio.init();
   audio.resume();
@@ -78,22 +91,20 @@ function beginNight(who: OffspringCard): void {
   seenSips = 0;
   view.bindWorld(world);
   screen = "playing";
+  void canvas.requestPointerLock();
 }
 
 function endNight(): void {
   if (!world || !character) return;
   const result = finishNight(world, colony);
-  advanceNight(colony);
+  if (result.kind !== "lostInWater") advanceNight(colony);
   saveColony(colony);
   screen = "between";
   audio.sync(null);
   const name = character.name;
   if (result.kind === "survived") {
     audio.chime();
-    showBrood(result.brood, colony.night - 1, (card) => {
-      promoteOffspring(colony, card);
-      beginNight(card);
-    });
+    chooseOffspring(result.brood);
   } else {
     if (result.kind === "swatted" || result.kind === "starved") audio.swat();
     if (result.kind === "mated") audio.chime();
@@ -104,6 +115,8 @@ function endNight(): void {
     });
   }
   world = null;
+  water.hidden = true;
+  growth.hide();
   document.exitPointerLock();
 }
 
@@ -117,20 +130,32 @@ function frame(now: number): void {
 
   if (screen === "playing" && world) {
     const locked = document.pointerLockElement === canvas;
-    hud.setLockHint(!locked);
     if (locked) {
-      // The Night consumes and resets mouse deltas at the end of each tick.
-      tutorial.observe(input);
+      const developing = !!world.res.life;
+      if (!developing) tutorial.observe(input);
       world.update(dt);
+      if (developing && !world.res.life) saveColony(colony, restingAdult(world));
       if (world.res.night.sips > seenSips) {
         seenSips = world.res.night.sips;
         audio.sip();
       }
-      if (world.res.night.outcome !== "alive" || world.res.night.dawn <= 0 || world.res.night.voluntaryEnd) endNight();
+      if (world.res.night.outcome !== "alive" || world.res.night.dawn <= 0 || world.res.night.eggSpot) endNight();
     }
     if (world) {
+      const { life } = world.res;
+      audio.sync(locked ? world : null);
+      water.hidden = !life;
+      hud.showMeta(!life);
+      if (life) {
+        if (life.phase === "emergence") view.sync(world, tools.channels);
+        aquatic.draw(life);
+        growth.update(life, locked);
+        requestAnimationFrame(frame);
+        return;
+      }
+      growth.hide();
       view.sync(world, tools.channels);
-      hud.showMeta(true);
+      hud.setLockHint(!locked);
       hud.update({
         world,
         colony,
@@ -139,7 +164,6 @@ function frame(now: number): void {
         nightOver: false,
       });
       hud.hint(locked ? tutorial.hint(world) : "");
-      audio.sync(locked ? world : null);
       if (import.meta.env.DEV) {
         const p = playerState(world)!;
         const m = p.mosquito;

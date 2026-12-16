@@ -1,4 +1,4 @@
-import { TRAITS, type OffspringCard, type Rarity, type SpotQuality, type TraitId } from "./types.js";
+import { TRAITS, type HabitatId, type OffspringCard, type Rarity, type SpotQuality, type TraitId } from "./types.js";
 
 export const BLOOD_PER_CARD = 0.5;
 export const BROOD_MAX = 6;
@@ -39,10 +39,11 @@ const TRAIT_IDS = Object.keys(TRAITS) as TraitId[];
 
 /** Current Offspring choices, shared by the live gauge and the final Brood. */
 export function broodSize(blood: number): number {
-  return Math.min(BROOD_MAX, Math.max(1, 1 + Math.floor(blood / BLOOD_PER_CARD)));
+  return blood > 0 ? Math.min(BROOD_MAX, 1 + Math.floor(blood / BLOOD_PER_CARD)) : 0;
 }
 
 export interface BroodParams {
+  habitat: HabitatId;
   blood: number;
   ceiling: Rarity;
   rng: () => number;
@@ -53,7 +54,7 @@ export interface BroodParams {
  * N = 1 + blood/BLOOD_PER_CARD, capped at BROOD_MAX. Never all-male when N >= 2.
  * Rarity never exceeds the Egg Spot ceiling; non-plain cards carry one trait.
  */
-export function drawBrood({ blood, ceiling, rng }: BroodParams): OffspringCard[] {
+export function drawBrood({ habitat, blood, ceiling, rng }: BroodParams): OffspringCard[] {
   const n = broodSize(blood);
   const cards: OffspringCard[] = [];
   for (let i = 0; i < n; i++) {
@@ -67,6 +68,7 @@ export function drawBrood({ blood, ceiling, rng }: BroodParams): OffspringCard[]
     }
     cards.push({
       id: crypto.randomUUID(),
+      habitat,
       name: SPECIES[Math.floor(rng() * SPECIES.length)]!,
       sex: rng() < 0.5 ? "male" : "female",
       rarity,

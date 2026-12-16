@@ -1,3 +1,4 @@
+import type { HabitatId, SpotQuality } from "../domain/types.js";
 import type { Pos } from "./components.js";
 
 /** Bedroom shell: x in [-3,3], z in [-2.5,2.5], y in [0,3]. */
@@ -28,8 +29,14 @@ export interface RoomObject {
 
 const HALF_PI = Math.PI / 2;
 
+/** Water at the inner lip: both interaction and emergence use the ripple centre. */
+function vessel(model: ModelSpec, waterHeight: number, diameter: number, quality: SpotQuality) {
+  const [x, base, z] = model.pos;
+  return { model, anchor: { x, y: base + waterHeight, z }, diameter, quality };
+}
+
 /** The one placement vocabulary: one row per object in the Bedroom, gameplay and visuals.
- *  Models are Quaternius (CC0) via poly.pizza.
+ *  Quaternius (CC0) via poly.pizza plus the props from tools/build-vessels.ts.
  *
  *  Orientation: glTF files carry no facing metadata — there is no convention to lean on,
  *  so every row's rotX/rotY/rotZ (applied ZYX, see props.ts) was tuned by eye against
@@ -38,7 +45,7 @@ const HALF_PI = Math.PI / 2;
  *    head toward -X, feet toward +X (his breath anchor sits at the -X end, his face).
  *  - cat-a faces +Z as loaded; its breath anchor sits just +Z of the body.
  *  - phone lies screen-up after rotX -HALF_PI (checked from overhead).
- *  - chalice, bowl, plants, night-stand are rotationally symmetric — facing immaterial. */
+ *  - vessels, plants, night-stand are rotationally symmetric — facing immaterial. */
 export const BEDROOM = {
   // The sleeper is skinned: placement measures his posed bounds after an explicit
   // skeleton settlement (see loadProps) — a plain Box3 would see bind-pose vertices.
@@ -50,13 +57,23 @@ export const BEDROOM = {
   phone: { anchor: { x: 2.74, y: 0.76, z: -1.62 }, body: "phone", model: { file: "phone", pos: [2.78, 0.74, -1.62], size: 0.16, rotX: -HALF_PI, rotY: 0.35 } },
   desk: { anchor: { x: -2.4, y: 0.78, z: -1.5 }, model: { file: "desk", pos: [-2.4, 0, -1.3], size: 1.25 } },
   laptop: { anchor: { x: -2.4, y: 0.78, z: -1.5 }, body: "computer", model: { file: "computer", pos: [-2.4, 0.63, -1.5], size: 0.5 } },
-  vaseSpot: { anchor: { x: 2.55, y: 1.05, z: -1.6 }, model: { file: "chalice", pos: [2.55, 0.745, -1.55], size: 0.26 } },
-  bowlSpot: { anchor: { x: -0.8, y: 0.06, z: 1.9 }, model: { file: "bowl", pos: [-0.8, 0, 1.9], size: 0.24 } },
-  drainSpot: { anchor: { x: -2.85, y: 0.03, z: 0.6 }, model: undefined },
+  glassSpot: vessel({ file: "drinking-glass", pos: [-2.86, 0.633, -1.125], size: 0.2 }, 0.198, 0.126, "plain"),
+  saucerSpot: vessel({ file: "plant-saucer", pos: [-0.39, 1.41, -2.34], size: 0.24 }, 0.036, 0.22, "ember"),
+  vaseSpot: vessel({ file: "forgotten-vase", pos: [2.63, 0, 2.16], size: 0.26 }, 0.257, 0.124, "royal"),
+  bowlSpot: vessel({ file: "bowl", pos: [-0.8, 0, 1.9], size: 0.24 }, 0.107, 0.212, "royal"),
+  drainSpot: vessel({ file: "floor-drain", pos: [-2.77, 0, 0.6], size: 0.24 }, 0.014, 0.188, "plain"),
   pottedPlant: { anchor: { x: -2.6, y: 0.35, z: -2 }, model: { file: "plant-big", pos: [-2.6, 0, -2], size: 0.95 } },
   windowsillPlant: { anchor: { x: 0, y: 1.4, z: -2.4 }, model: { file: "plant", pos: [0, 1.43, -2.42], size: 0.45 } },
   fan: { anchor: { x: 0, y: 2.7, z: 0 }, model: undefined },
   femaleCenter: { anchor: { x: 0, y: 1.7, z: 0 }, model: undefined },
 } satisfies Record<string, RoomObject>;
+
+export const EGG_SPOTS = {
+  glass: BEDROOM.glassSpot,
+  saucer: BEDROOM.saucerSpot,
+  bowl: BEDROOM.bowlSpot,
+  drain: BEDROOM.drainSpot,
+  vase: BEDROOM.vaseSpot,
+} satisfies Record<HabitatId, { anchor: Pos; quality: SpotQuality }>;
 
 export const SILL = { center: { x: 0, y: 1.38, z: -2.36 }, size: { x: 1.1, y: 0.06, z: 0.32 } };

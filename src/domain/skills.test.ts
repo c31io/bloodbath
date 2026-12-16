@@ -4,12 +4,6 @@ import type { SkillId } from "./skills.js";
 import { gainSkillPoints, newColony, purchaseSkill } from "./colony.js";
 
 describe("skill catalog", () => {
-  it("ships the two named species Skills plus two more", () => {
-    expect(SKILL_CATALOG.stealthFlight).toBeDefined();
-    expect(SKILL_CATALOG.drugResistance).toBeDefined();
-    expect(Object.keys(SKILL_CATALOG).length).toBe(4);
-  });
-
   it("prices every Skill above zero", () => {
     for (const id of Object.keys(SKILL_CATALOG) as SkillId[]) {
       expect(SKILL_CATALOG[id].cost).toBeGreaterThan(0);

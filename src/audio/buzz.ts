@@ -1,4 +1,5 @@
 import { SWAT_DELAY, type HostKind, type HostStage } from "../domain/suspicion.js";
+import type { Life } from "../game/life.js";
 import { hostOfKind, hostStateOf, playerState, posOf, type NightWorld, type PlayerRef } from "../game/night.js";
 
 // Keep just the current transition, even when frames arrive faster than audio renders.
@@ -135,9 +136,10 @@ interface NightLoops {
   hosts: HostVoice[];
 }
 
-function nightLoops(ctx: AudioContext, master: GainNode, noise: AudioBuffer): NightLoops {
+function nightLoops(ctx: AudioContext, master: GainNode, noise: AudioBuffer, beat: AudioBuffer): NightLoops {
   const bus = silentGain(ctx, master);
-  const wings = silentGain(ctx, bus);
+  // Emergence opens just this pair of oscillators, not the bedroom bus.
+  const wings = silentGain(ctx, master);
   const filter = ctx.createBiquadFilter();
   filter.type = "lowpass";
   filter.frequency.value = 900;
@@ -159,7 +161,6 @@ function nightLoops(ctx: AudioContext, master: GainNode, noise: AudioBuffer): Ni
   ambient.connect(tone);
   loop(ctx, noise, ambient);
 
-  const beat = heartbeat(ctx);
   return {
     volume: bus.gain,
     wingA: wing(),
@@ -171,12 +172,178 @@ function nightLoops(ctx: AudioContext, master: GainNode, noise: AudioBuffer): Ni
   };
 }
 
-/** Synthesized wing beats and Night sounds. No assets, one AudioContext. */
+// A short-lived bus owns all the transients of one uninterrupted session.
+// Fading and retiring it also silences notes scheduled after a pause.
+class Cues {
+  readonly bus: GainNode;
+
+  constructor(private readonly ctx: AudioContext, output: AudioNode) {
+    this.bus = ctx.createGain();
+    this.bus.connect(output);
+  }
+
+  note(from: number, to: number, duration: number, volume: number, delay = 0): void {
+    const t = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    osc.frequency.setValueAtTime(from, t);
+    osc.frequency.exponentialRampToValueAtTime(to, t + duration);
+    const g = silentGain(this.ctx, this.bus);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(volume, t + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+    osc.connect(g);
+    osc.start(t);
+    osc.stop(t + duration);
+  }
+}
+
+class WaterVoice {
+  readonly swimmer: StereoPannerNode;
+  private readonly volume: AudioParam;
+  private readonly bed;
+  private readonly wake;
+  private readonly shadow;
+  private readonly shadowPan: AudioParam;
+  private readonly pulse: AudioParam;
+  private readonly rate: AudioParam;
+
+  life: Life | null = null;
+  private phase: Life["phase"] = "egg";
+  private eaten = 0;
+  private instar = 0;
+  private hurt = 0;
+  private warning = Infinity;
+  private submerged = false;
+  private bubbleAt = 0;
+  private splashAt = -Infinity;
+
+  constructor(ctx: AudioContext, master: GainNode, noise: AudioBuffer, beat: AudioBuffer) {
+    const bus = silentGain(ctx, master);
+    this.volume = bus.gain;
+    this.bed = filteredNoise(ctx, noise, bus, 140, 1.6);
+    this.swimmer = ctx.createStereoPanner();
+    this.swimmer.connect(bus);
+    this.wake = filteredNoise(ctx, noise, this.swimmer, 450, 1.1);
+    const heart = silentGain(ctx, this.swimmer);
+    this.pulse = heart.gain;
+    this.rate = loop(ctx, beat, heart).playbackRate;
+    const predator = ctx.createStereoPanner();
+    predator.connect(bus);
+    this.shadowPan = predator.pan;
+    this.shadow = filteredNoise(ctx, noise, predator, 160, 3);
+  }
+
+  quiet(now: number): void {
+    this.life = null;
+    glide(this.volume, 0, now, 0.012);
+    glide(this.shadow.volume, 0, now, 0.012);
+    glide(this.wake.volume, 0, now, 0.012);
+    glide(this.pulse, 0, now, 0.012);
+  }
+
+  sync(life: Life, cues: Cues, wings: NightLoops, now: number): void {
+    const { phase, age, progress, predator } = life;
+    const egg = phase === "egg";
+    const pupa = phase === "pupa";
+    const emerging = phase === "emergence";
+    const swimming = phase === "larva" || pupa;
+    const submerged = life.y > 0.6;
+    const speed = swimming ? Math.min(1, Math.hypot(life.vx, life.vy) / 4) : 0;
+
+    if (life !== this.life) {
+      // Bind silently, including on resume in the middle of a molt or injury.
+      this.life = life;
+      this.bubbleAt = age + 0.4;
+      this.splashAt = -Infinity;
+      glide(this.volume, 1, now, 0.045);
+    } else if (phase !== this.phase) {
+      this.splashAt = age;
+      this.bubbleAt = age + 0.45;
+      if (phase === "larva") {
+        cues.note(3200, 620, 0.045, 0.14);
+        cues.note(250, 570, 0.23, 0.11, 0.025);
+      } else if (pupa) {
+        cues.note(460, 130, 0.45, 0.12);
+        cues.note(230, 345, 0.36, 0.08, 0.16);
+      } else if (emerging) {
+        cues.note(110, 430, 0.38, 0.16);
+        cues.note(680, 1100, 0.22, 0.055, 0.095);
+        cues.note(910, 1450, 0.18, 0.045, 0.23);
+      }
+    } else if (swimming) {
+      if (life.eaten > this.eaten) cues.note(530, 1040, 0.15, 0.09);
+      if (life.instar > this.instar) {
+        this.splashAt = age;
+        cues.note(360, 540, 0.32, 0.09, 0.06);
+        cues.note(540, 810, 0.38, 0.08, 0.18);
+      }
+      if (life.hurt > this.hurt || (this.warning < Infinity && life.warning > this.warning)) {
+        this.splashAt = age;
+        cues.note(185, 48, 0.42, 0.22);
+      }
+      if (!submerged && this.submerged) {
+        cues.note(410, 960, 0.24, 0.085);
+        this.splashAt = age;
+      } else if (submerged && age >= this.bubbleAt) {
+        const hz = (pupa ? 270 : 410) + Math.random() * 260;
+        cues.note(hz, hz * 1.65, 0.12, 0.025 + speed * 0.025);
+        this.bubbleAt = age + (0.75 + Math.random()) / (1 + speed * 3);
+      }
+    }
+    this.phase = phase;
+    this.instar = life.instar;
+    this.eaten = life.eaten;
+    this.warning = life.warning;
+    this.hurt = life.hurt;
+    this.submerged = submerged;
+
+    // Depth closes off the high frequencies. A disturbance swells overhead
+    // even if the swimmer has already dived out of reach.
+    const surface = 1 / (1 + life.y);
+    const danger = swimming ? 1 / (1 + life.warning) : 0;
+    const breath = swimming ? Math.max(0, 1 - life.air * 3) : 0;
+    const flow = swimming ? Math.min(1, Math.abs(life.current)) : 0;
+    const splash = Math.exp((this.splashAt - age) * (emerging ? 3 : 7));
+    const surge = 0.75 + 0.25 * Math.sin(age * (pupa ? 12 : 22));
+    glide(this.swimmer.pan, (life.x - 8) / 10, now);
+    glide(this.bed.frequency, egg ? 90 + progress * 90 : 140 + surface * 180 + danger * 500, now);
+    glide(this.bed.volume, emerging ? 0.08 * (1 - progress) : 0.13 + flow * 0.08 + danger * 0.28, now);
+    glide(this.wake.frequency, 240 + surface * 600 + speed * 420 + splash * 1450, now);
+    glide(this.wake.volume, speed * surge * 0.1 + splash * 0.23, now, 0.012);
+    glide(this.rate, egg ? 0.55 + progress * 0.4 : 0.95 + breath * 1.4 + danger, now);
+    glide(this.pulse, egg ? 0.11 : (pupa ? 0.04 : 0) + breath * 0.2 + danger * 0.09, now);
+
+    if (predator && swimming) {
+      const distance = Math.hypot(predator.x - life.x, predator.y - life.y);
+      const near = 1 / (1 + distance * distance * 0.3);
+      glide(this.shadowPan, (predator.x - 8) / 8, now);
+      glide(this.shadow.frequency, 120 + near * 300 + Math.sin(age * 9) * 45, now);
+      glide(this.shadow.volume, near * (0.39 + 0.15 * Math.sin(age * 13)), now);
+    } else {
+      glide(this.shadow.volume, 0, now);
+    }
+
+    if (emerging && progress > 0.55) {
+      // Uneven test beats settle into the exact idle pitch of free flight.
+      const lift = (progress - 0.55) / 0.45;
+      const flutter = (1 - lift) * Math.sin(age * 16);
+      const hz = 210 + 200 * lift + flutter * 65;
+      glide(wings.wingA, hz, now);
+      glide(wings.wingB, hz * 1.012, now);
+      glide(wings.cutoff, 340 + lift * 460, now);
+      glide(wings.wings, 0.017 * lift * (1 + flutter), now);
+    }
+  }
+}
+
+/** Synthesized sounds for the whole life cycle. No assets, one AudioContext. */
 export class BuzzAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private loops: NightLoops | null = null;
+  private water: WaterVoice | null = null;
+  private cues: Cues | null = null;
   private world: NightWorld | null = null;
   private lastDawn = 0;
   private speed = 0;
@@ -193,31 +360,45 @@ export class BuzzAudio {
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const data = this.noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    this.loops = nightLoops(ctx, this.master, this.noise);
+    const beat = heartbeat(ctx);
+    this.loops = nightLoops(ctx, this.master, this.noise, beat);
+    this.water = new WaterVoice(ctx, this.master, this.noise, beat);
   }
 
-  /** Null fades only the Night loops; one-shot sounds go straight to master. */
+  /** Null fades the whole session. Explicit results can still sound afterward. */
   sync(world: NightWorld | null): void {
-    const loops = this.loops;
-    if (!this.ctx || !loops) return;
-    const now = this.ctx.currentTime;
-    const player = world && playerState(world);
-    if (!world || !player) {
-      if (!this.world) return;
-      this.world = null;
-      glide(loops.volume, 0, now, 0.012);
-      // Don't carry a Swat or feeding hiss into the fade-in of the next Night.
-      glide(loops.feeding, 0, now, 0.012);
-      glide(loops.wings, 0, now, 0.012);
-      for (const host of loops.hosts) host.quiet(now);
+    const { loops, water, ctx } = this;
+    if (!ctx || !loops || !water) return;
+    const now = ctx.currentTime;
+    const life = world?.res.life ?? null;
+    const player = world && !life ? playerState(world) : null;
+    if (!life && !player) world = null;
+    const changed = world !== this.world || life !== water.life;
+    if (changed) {
+      if (this.cues) {
+        glide(this.cues.bus.gain, 0, now, 0.012);
+        this.cues = null;
+      }
+      if (water.life) water.quiet(now);
+      else if (this.world) {
+        glide(loops.volume, 0, now, 0.012);
+        glide(loops.feeding, 0, now, 0.012);
+        for (const host of loops.hosts) host.quiet(now);
+      }
+      if (!player) glide(loops.wings, 0, now, 0.012);
+      this.world = world;
+    }
+    if (life) {
+      this.cues ??= new Cues(ctx, water.swimmer);
+      water.sync(life, this.cues, loops, now);
       return;
     }
+    if (!world || !player) return;
 
     const { night, input } = world.res;
     const { mosquito, vel } = player;
     const speed = Math.hypot(vel.x, vel.y, vel.z);
-    if (world !== this.world) {
-      this.world = world;
+    if (changed) {
       this.lastDawn = night.dawn;
       this.speed = speed;
       for (const host of loops.hosts) host.bind(world);
@@ -241,28 +422,17 @@ export class BuzzAudio {
     for (const host of loops.hosts) host.sync(world, player, now, dt * night.worldScale);
   }
 
-  private blip(freq: number, dur: number, type: OscillatorType, vol: number): void {
-    if (!this.ctx || !this.master) return;
-    const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, t);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    osc.connect(g);
-    g.connect(this.master);
-    osc.start(t);
-    osc.stop(t + dur);
-  }
-
   sip(): void {
-    this.blip(880, 0.12, "sine", 0.08);
+    if (!this.ctx || !this.master || !this.world || this.water?.life) return;
+    this.cues ??= new Cues(this.ctx, this.master);
+    this.cues.note(880, 880, 0.12, 0.08);
   }
 
   chime(): void {
-    this.blip(660, 0.4, "sine", 0.1);
-    setTimeout(() => this.blip(990, 0.5, "sine", 0.09), 130);
+    if (!this.ctx || !this.master) return;
+    this.cues ??= new Cues(this.ctx, this.master);
+    this.cues.note(660, 660, 0.4, 0.1);
+    this.cues.note(990, 990, 0.5, 0.09, 0.13);
   }
 
   swat(): void {
@@ -279,7 +449,8 @@ export class BuzzAudio {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
     src.connect(filter);
     filter.connect(g);
-    g.connect(this.master);
+    this.cues ??= new Cues(this.ctx, this.master);
+    g.connect(this.cues.bus);
     src.start(t);
     src.stop(t + 0.35);
   }

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { FOUNDER_CARD, newColony } from "../domain/colony.js";
-import { startNight } from "./flow.js";
+import { inFlight } from "./flight.fixture.js";
 import { hostOfKind, nightInput, playerState, tickWorld, type NightInput, type NightWorld } from "./night.js";
 import { bodyOffset } from "./systems.js";
 import { HERO_BODY } from "./components.js";
-import { ROOM, SILL } from "./bedroom.js";
-import { insideSolid, move, sweep } from "./collision.js";
+import { BEDROOM, EGG_SPOTS, ROOM, SILL } from "./bedroom.js";
+import { COLLIDERS, insideSolid, move, sweep } from "./collision.js";
 
 const FAIR_RNG = () => 0.5;
 
@@ -14,6 +14,13 @@ function input(overrides: Partial<NightInput> = {}): NightInput {
 }
 
 describe("solid furniture", () => {
+  it.each(Object.entries(EGG_SPOTS))("leaves a clear launch and approach above the %s", (_, { anchor, model }) => {
+    const eye = { ...anchor, y: anchor.y + 0.12 };
+    expect(insideSolid(eye)).toBe(false);
+    expect(sweep(eye, { x: 0, y: 0.5, z: 0 })).toBeNull();
+    expect(sweep(eye, { x: 0, y: -0.14, z: 0 }, COLLIDERS.get(model)!)).not.toBeNull();
+  });
+
   it("inflates the sill once and stops a fast descent even when both endpoints are clear", () => {
     const pos = { x: 0.4, y: 1.6, z: -2.3 };
     const vel = { x: 0, y: -8, z: 0 };
@@ -35,7 +42,7 @@ describe("solid furniture", () => {
   });
 
   it("lands beneath the bed instead of reaching the Host through the mattress", () => {
-    const world = startNight(newColony(), FOUNDER_CARD, {
+    const world = inFlight(newColony(), FOUNDER_CARD, {
       rng: FAIR_RNG, input: input({ interactPressed: true }),
     });
     const p = playerState(world)!;
@@ -61,7 +68,7 @@ describe("solid furniture", () => {
   });
 
   it("stops free flight at the desk's east face", () => {
-    const world: NightWorld = startNight(newColony(), FOUNDER_CARD, {
+    const world: NightWorld = inFlight(newColony(), FOUNDER_CARD, {
       rng: FAIR_RNG,
       worldScale: 1,
       input: input({ forward: true }),
@@ -77,28 +84,29 @@ describe("solid furniture", () => {
   });
 
   it("pushes a player out through the least-penetrated face, so surfaces hold", () => {
-    const world: NightWorld = startNight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
+    const world: NightWorld = inFlight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
     const p = playerState(world)!;
-    Object.assign(p.pos, { x: 2.35, y: 0.73, z: -1.7 }); // exposed nightstand top, clear of the vase and lamp
+    Object.assign(p.pos, { x: 2.35, y: 0.73, z: -1.7 }); // exposed nightstand top, clear of the phone and lamp
     tickWorld(world, 1 / 60);
     expect(insideSolid(p.pos)).toBe(false); // freed
     expect(p.pos.y).toBeGreaterThan(0.73); // upward, through the top — not sideways
   });
 
-  it("escapes the overlapping vase base and nightstand without being pushed back in", () => {
-    const pos = { x: 2.55, y: 0.73, z: -1.5 };
+  it("escapes the overlapping phone and nightstand without being pushed back in", () => {
+    const [x, , z] = BEDROOM.phone.model.pos;
+    const pos = { x, y: 0.73, z };
     const vel = { x: 0, y: 0, z: 0 };
     expect(insideSolid(pos)).toBe(true);
     move(pos, vel, 1 / 60);
     expect(insideSolid(pos)).toBe(false);
-    expect(Math.hypot(pos.x - 2.55, pos.y - 0.73, pos.z + 1.5)).toBeLessThan(0.08);
+    expect(Math.hypot(pos.x - x, pos.y - 0.73, pos.z - z)).toBeLessThan(0.08);
     const freed = { ...pos };
     move(pos, vel, 1 / 60);
     expect(pos).toEqual(freed);
   });
 
   it("keeps the sleeper landable: a player hovering above him still lands", () => {
-    const world: NightWorld = startNight(newColony(), FOUNDER_CARD, {
+    const world: NightWorld = inFlight(newColony(), FOUNDER_CARD, {
       rng: FAIR_RNG,
       worldScale: 1,
       input: input({ interactPressed: true }),
@@ -110,7 +118,7 @@ describe("solid furniture", () => {
   });
 
   it("lands on the human Host's head without entering its body, even far from the anchor", () => {
-    const world = startNight(newColony(), FOUNDER_CARD, {
+    const world = inFlight(newColony(), FOUNDER_CARD, {
       rng: FAIR_RNG,
       worldScale: 1,
       input: input({ interactPressed: true }),
@@ -125,7 +133,7 @@ describe("solid furniture", () => {
   });
 
   it("lands on furniture without feeding, then takes off from the same surface", () => {
-    const world = startNight(newColony(), FOUNDER_CARD, {
+    const world = inFlight(newColony(), FOUNDER_CARD, {
       rng: FAIR_RNG,
       worldScale: 1,
       input: input({ interactPressed: true, interactHeld: true }),
@@ -146,7 +154,7 @@ describe("solid furniture", () => {
   });
 
   it("keeps a Host perch outside every solid after a click inside its collider", () => {
-    const world = startNight(newColony(), FOUNDER_CARD, {
+    const world = inFlight(newColony(), FOUNDER_CARD, {
       rng: FAIR_RNG,
       worldScale: 1,
       input: input({ interactPressed: true }),
@@ -160,7 +168,7 @@ describe("solid furniture", () => {
   });
 
   it("clamps a wall-adjacent perch back inside the room shell", () => {
-    const world: NightWorld = startNight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
+    const world: NightWorld = inFlight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
     const p = playerState(world)!;
     p.mosquito.landedOn = hostOfKind(world, "human");
     p.mosquito.perch.x = 0.9; // host x 2.09 + 0.9 = 2.99: past the shell standoff
@@ -171,7 +179,7 @@ describe("solid furniture", () => {
     expect(insideSolid(p.pos)).toBe(false);
   });
   it("perches where you touch down — on the body surface, not at the anchor", () => {
-    const world: NightWorld = startNight(newColony(), FOUNDER_CARD, {
+    const world: NightWorld = inFlight(newColony(), FOUNDER_CARD, {
       rng: FAIR_RNG,
       worldScale: 1,
       input: input({ interactPressed: true }),
@@ -188,7 +196,7 @@ describe("solid furniture", () => {
   });
 
   it("frees a player who ends up inside a floor-standing box", () => {
-    const world: NightWorld = startNight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
+    const world: NightWorld = inFlight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
     const p = playerState(world)!;
     // inside the plant pot near the floor: the bottom face is no exit (the floor
     // clamp keeps y above it), so the push-out must go sideways
@@ -198,7 +206,7 @@ describe("solid furniture", () => {
   });
 
   it("lets a player fly under the desk, through where its bounding box lies", () => {
-    const world: NightWorld = startNight(newColony(), FOUNDER_CARD, {
+    const world: NightWorld = inFlight(newColony(), FOUNDER_CARD, {
       rng: FAIR_RNG,
       worldScale: 1,
       input: input({ forward: true }),
@@ -214,7 +222,7 @@ describe("solid furniture", () => {
   });
 
   it("lets a player fly under the bed frame, through where its bounding box lies", () => {
-    const world: NightWorld = startNight(newColony(), FOUNDER_CARD, {
+    const world: NightWorld = inFlight(newColony(), FOUNDER_CARD, {
       rng: FAIR_RNG,
       worldScale: 1,
       input: input({ forward: true }),
@@ -230,7 +238,7 @@ describe("solid furniture", () => {
   });
 
   it("rests the body on a wall nose-first, with the camera holding back", () => {
-    const world: NightWorld = startNight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1, input: input({ forward: true }) });
+    const world: NightWorld = inFlight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1, input: input({ forward: true }) });
     const p = playerState(world)!;
     p.mosquito.yaw = 0; // forward = (0, 0, -1): straight at the south wall
     p.mosquito.pitch = 0;

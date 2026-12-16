@@ -31,6 +31,93 @@ body {
   display: block;
 }
 
+#aquatic,
+#growth {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#growth {
+  color: #e4f6fa;
+  text-shadow: 0 1px 5px #02091c;
+  background: linear-gradient(#03061eb5, transparent 15%, transparent 82%, #03061edb);
+  font-size: clamp(14px, 1.2vw, 19px);
+}
+
+#growth header {
+  display: flex;
+  justify-content: space-between;
+  padding: 2.7vh 3vw;
+}
+
+#growth-title,
+#growth-food,
+#growth-keys {
+  font-size: 0.83em;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: #b5e3dd;
+}
+
+#growth-place,
+#growth-keys {
+  display: block;
+  margin-top: 0.4em;
+}
+
+#growth-vitals {
+  text-align: right;
+  font-size: 0.9em;
+}
+
+#growth-food {
+  color: #e0efa6;
+}
+
+#growth label {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.65em;
+  margin-top: 0.24em;
+}
+
+#growth label span {
+  width: clamp(75px, 12vw, 200px);
+  background: #070b21ad;
+}
+
+#growth-progress,
+#growth i {
+  display: block;
+  height: 4px;
+  background: #94efe7;
+  transform-origin: left;
+}
+
+#growth #growth-health {
+  background: #efa6ac;
+}
+
+#growth footer {
+  position: absolute;
+  inset: auto 3vw 3.5vh;
+  text-align: center;
+  letter-spacing: 0.035em;
+}
+
+#growth-hint {
+  font-weight: 500;
+  font-size: 1.16em;
+}
+
+#growth-hint.danger {
+  color: #ffaf8c;
+}
+
 /* ---- HUD ---- */
 
 #hud {
@@ -177,6 +264,8 @@ body {
 }
 
 #hud-action {
+  white-space: pre-line;
+  line-height: 1.4;
   left: 50%;
   top: 34%;
   transform: translate(-50%, -50%);

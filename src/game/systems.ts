@@ -2,6 +2,7 @@ import { drainEnergy, FEED_ENERGY_REGEN, sipNectar } from "../domain/resources.j
 import { tickHost } from "../domain/suspicion.js";
 import { HERO_BODY, PLUME_COUNT, type EggSpotC, type FemalePath, type Fan, type Host, type Mosquito, type Plant, type Plume, type Pos } from "./components.js";
 import { ROOM } from "./bedroom.js";
+import { develop } from "./life.js";
 import { aimedPerch, move, nearestPerch, sweep, type Collider } from "./collision.js";
 import {
   playerState,
@@ -28,6 +29,18 @@ export const COURTSHIP_LOSE_RATE = 40;
 
 const UP = { x: 0, y: 1, z: 0 };
 
+function furniture(w: NightWorld, pos: Pos, range: number): NightAction | null {
+  let choice: NightAction | null = null;
+  for (const id of w.query("collider")) {
+    if (w.has(id, "host")) continue;
+    const perch = nearestPerch(w.get<Collider>(id, "collider")!, pos, range);
+    if (!perch) continue;
+    range = perch.distance;
+    choice = { kind: "perch", id, ...perch };
+  }
+  return choice;
+}
+
 /** Resolve one choice for both the preview and click. Hosts compete with
  * Nectar and Egg Spots by distance; furniture is a fallback. */
 function chooseAction(w: NightWorld, p: PlayerRef): NightAction | null {
@@ -48,7 +61,7 @@ function chooseAction(w: NightWorld, p: PlayerRef): NightAction | null {
     distance = d;
     action = { kind: "nectar", id, point, normal: UP };
   }
-  if (mosquito.sex === "female" && !w.res.night.laidEggs) {
+  if (mosquito.sex === "female" && w.res.night.blood > 0 && !w.res.night.eggSpot) {
     for (const id of w.query("eggSpot")) {
       if (w.get<EggSpotC>(id, "eggSpot")!.used) continue;
       const point = w.get<Pos>(id, "pos")!;
@@ -58,16 +71,7 @@ function chooseAction(w: NightWorld, p: PlayerRef): NightAction | null {
       action = { kind: "eggs", id, point, normal: UP };
     }
   }
-  if (!action) {
-    distance = LAND_RANGE;
-    for (const id of w.query("collider")) {
-      if (w.has(id, "host")) continue;
-      const perch = nearestPerch(w.get<Collider>(id, "collider")!, pos, distance);
-      if (!perch) continue;
-      distance = perch.distance;
-      action = { kind: "perch", id, ...perch };
-    }
-  }
+  action ??= furniture(w, pos, LAND_RANGE);
   if (action?.kind === "perch" || action?.kind === "host") {
     const { yaw, pitch } = mosquito;
     const horizontal = Math.cos(pitch) * LAND_RANGE;
@@ -89,8 +93,7 @@ function interact(w: NightWorld, p: PlayerRef, action: NightAction): void {
   } else if (action.kind === "eggs") {
     const spot = w.get<EggSpotC>(id, "eggSpot")!;
     spot.used = true;
-    night.laidEggs = night.voluntaryEnd = true;
-    night.spotCeiling = spot.quality;
+    night.eggSpot = spot.habitat;
     night.action = null;
   } else {
     const anchor = w.get<Pos>(id, "pos")!;
@@ -101,6 +104,7 @@ function interact(w: NightWorld, p: PlayerRef, action: NightAction): void {
     mosquito.landedOn = id;
     mosquito.escapeTime = 0;
     Object.assign(pos, action.eye);
+    if (action.kind === "perch") night.rest = { ...pos, yaw: mosquito.yaw, pitch: mosquito.pitch };
     vel.x = vel.y = vel.z = 0;
     night.action = null;
   }
@@ -158,8 +162,20 @@ function drainOrStarve(mosquito: Mosquito, night: NightState, dt: number, rate: 
     night.outcome = "starved";
   }
 }
+
+/** Reacquire the surface in this Night's ECS, independent of entity ordering. */
+function settle(w: NightWorld, p: PlayerRef): void {
+  move(p.pos, p.vel, 0);
+  const choice = furniture(w, p.pos, Infinity);
+  if (choice) interact(w, p, choice);
+}
+
 /** Register the headless-safe logic systems, in tick order. */
 export function registerLogicSystems(world: NightWorld): void {
+  if (world.res.night.rest) settle(world, playerState(world)!);
+  const adult = (name: string, update: (w: NightWorld, dt: number) => void) =>
+    world.system(name, (w, dt) => { if (!w.res.life) update(w, dt); });
+
   // The Bedroom's fixed fan drives flight, dust and CO2 from one wind field.
   const fanId = world.query("fan")[0]!;
   const fan = world.get<Fan>(fanId, "fan")!;
@@ -171,7 +187,7 @@ export function registerLogicSystems(world: NightWorld): void {
   const drift = { x: 0.06, y: 0, z: 0.02 };
   const carry = 0.24;
 
-  world.system("fan", (w, dt) => {
+  adult("fan", (w, dt) => {
     const { night } = w.res;
     if (frozen(night)) return;
     fan.angle = (fan.angle + fan.angularSpeed * dt * night.worldScale) % (Math.PI * 2);
@@ -195,7 +211,7 @@ export function registerLogicSystems(world: NightWorld): void {
 
 
   // CO2 trails advect with the air: buoyancy plus the shared wind field.
-  world.system("plumes", (w, dt) => {
+  adult("plumes", (w, dt) => {
     const night = w.res.night;
     if (frozen(night)) return;
     for (const id of w.query("plume")) {
@@ -221,7 +237,7 @@ export function registerLogicSystems(world: NightWorld): void {
       }
     }
   });
-  world.system("femalePath", (w, dt) => {
+  adult("femalePath", (w, dt) => {
     const { night } = w.res;
     if (frozen(night)) return;
     for (const id of w.query("femalePath")) {
@@ -234,7 +250,7 @@ export function registerLogicSystems(world: NightWorld): void {
     }
   });
 
-  world.system("flight", (w, dt) => {
+  adult("flight", (w, dt) => {
     const { input, night } = w.res;
     const p = playerState(w);
     if (!p) return;
@@ -247,6 +263,7 @@ export function registerLogicSystems(world: NightWorld): void {
       move(pos, vel, 0);
       const choice = chooseAction(w, p);
       if (choice) interact(w, p, choice);
+      if (night.eggSpot) return;
     }
     if (mosquito.landedOn !== null) {
       const anchor = w.get<Pos>(mosquito.landedOn, "pos")!;
@@ -312,7 +329,7 @@ export function registerLogicSystems(world: NightWorld): void {
     drainOrStarve(mosquito, night, dt, drainRate);
   });
 
-  world.system("collision", (w) => {
+  adult("collision", (w) => {
     const p = playerState(w);
     if (!p || p.mosquito.landedOn !== null) return;
     const { pos, vel, mosquito } = p;
@@ -338,13 +355,13 @@ export function registerLogicSystems(world: NightWorld): void {
     }
   });
 
-  world.system("preview", (w) => {
+  adult("preview", (w) => {
     const p = playerState(w);
     const { night } = w.res;
-    night.action = p && !frozen(night) && !night.laidEggs ? chooseAction(w, p) : null;
+    night.action = p && !frozen(night) && !night.eggSpot ? chooseAction(w, p) : null;
   });
 
-  world.system("courtship", (w, dt) => {
+  adult("courtship", (w, dt) => {
     const { night } = w.res;
     if (frozen(night)) return;
     const p = playerState(w);
@@ -373,7 +390,7 @@ export function registerLogicSystems(world: NightWorld): void {
     }
   });
 
-  world.system("hosts", (w, dt) => {
+  adult("hosts", (w, dt) => {
     const { night } = w.res;
     if (frozen(night)) return;
     const p = playerState(w);
@@ -401,9 +418,22 @@ export function registerLogicSystems(world: NightWorld): void {
     }
   });
 
-  world.system("nightTimer", (w, dt) => {
+  adult("nightTimer", (w, dt) => {
     const { night } = w.res;
     if (night.dawn > 0 && night.outcome === "alive") night.dawn -= dt;
+  });
+
+  world.system("development", (w, dt) => {
+    const { life, input, rng, night } = w.res;
+    if (!life || frozen(night)) return;
+    const launch = develop(life, input, dt, rng);
+    if (life.health === 0) {
+      playerState(w)!.mosquito.alive = false;
+      night.outcome = "lostInWater";
+    } else if (launch) {
+      w.res.life = null;
+      playerState(w)!.vel.y = 1.7;
+    }
   });
 
   world.system("edgeReset", (w) => {

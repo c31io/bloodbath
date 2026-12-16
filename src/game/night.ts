@@ -1,6 +1,7 @@
 import type { World } from "../ecs/ecs.js";
 import type { Colony } from "../domain/colony.js";
-import type { OffspringCard, Sex, SpotQuality } from "../domain/types.js";
+import type { HabitatId, OffspringCard, Rest, Sex, SpotQuality } from "../domain/types.js";
+import type { Life } from "./life.js";
 import type { HostKind, HostState } from "../domain/suspicion.js";
 import type { Host, Mosquito, Pos } from "./components.js";
 
@@ -50,16 +51,12 @@ export interface NightState {
   sex: Sex;
   action: NightAction | null;
   blood: number;
-  laidEggs: boolean;
-  /** set when the female lays: she may end the Night voluntarily */
-  voluntaryEnd: boolean;
+  eggSpot: HabitatId | null;
+  rest: Rest | null;
   /** count of Nectar sips so far this Night (audio hooks compare against their own cursor) */
   sips: number;
-  spotCeiling: SpotQuality | null;
-  brood: OffspringCard[] | null;
   courtship: CourtshipState;
-  /** alive | killed by Swat | starved | spent on a won Courtship */
-  outcome: "alive" | "swatted" | "starved" | "mated";
+  outcome: "alive" | "swatted" | "starved" | "mated" | "lostInWater";
   dawn: number;
   /** Mosquito Time: how slow the world moves relative to the player. */
   worldScale: number;
@@ -67,6 +64,8 @@ export interface NightState {
 
 /** The Night's singletons, typed on World.res — no casts. */
 export interface NightResources {
+  /** Before first flight only. Dawn and adult systems wait for emergence. */
+  life: Life | null;
   input: NightInput;
   night: NightState;
   colony: Colony;

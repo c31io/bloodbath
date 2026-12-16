@@ -12,6 +12,7 @@ import type { OffspringCard } from "../domain/types.js";
 import type { NightResult } from "./flow.js";
 import type { NightWorld } from "./night.js";
 import { finishNight, startNight } from "./flow.js";
+import { inFlight } from "./flight.fixture.js";
 import type { Host } from "./components.js";
 import { Tutorial } from "./tutorial.js";
 import {
@@ -29,7 +30,7 @@ import {
 
 const FAIR_RNG = () => 0.5;
 function freshFemaleNight(colony: Colony = newColony()): NightWorld {
-  return startNight(colony, FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
+  return inFlight(colony, FOUNDER_CARD, { rng: FAIR_RNG, worldScale: 1 });
 }
 
 /** Land on the human and drink for a while. */
@@ -216,7 +217,7 @@ describe("a female Night", () => {
     const world = freshFemaleNight();
     feed(world, 1.6);
     layAtRoyalSpot(world);
-    expect(world.res.night.voluntaryEnd).toBe(true);
+    expect(world.res.night.eggSpot).toBe("bowl");
     const result = finishNight(world, world.res.colony);
     expect(result.kind).toBe("survived");
     if (result.kind === "survived") {
@@ -242,7 +243,7 @@ describe("a female Night", () => {
 
 describe("a greedy feeder", () => {
   it.each(["human", "cat"] as const)("warns before the %s Swats with blood still available at ordinary Mosquito Time", (kind) => {
-    const world = startNight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG });
+    const world = inFlight(newColony(), FOUNDER_CARD, { rng: FAIR_RNG });
     const id = hostOfKind(world, kind);
     const host = world.get<Host>(id, "host")!;
     Object.assign(posOf(world, playerId(world)), kind === "human"
@@ -287,8 +288,8 @@ describe("a male Night", () => {
     const colony = newColony();
     // a second colony member, so the male's death doesn't collapse the dynasty
     colony.population = 2; // a second colony member so the male's death doesn't collapse
-    returnToRoster(colony, { id: "spare", name: "Aedes", sex: "female", rarity: "plain", trait: null });
-    const world = startNight(colony, { ...FOUNDER_CARD, sex: "male" }, { rng: FAIR_RNG, worldScale: 1 });
+    returnToRoster(colony, { ...FOUNDER_CARD, id: "spare", name: "Aedes" });
+    const world = inFlight(colony, { ...FOUNDER_CARD, sex: "male" }, { rng: FAIR_RNG, worldScale: 1 });
     const player = playerId(world);
     const input = world.res.input;
 
@@ -339,30 +340,30 @@ describe("starvation", () => {
 });
 
 describe("dawn", () => {
-  it("forces the Night to end, drawing a plain-ceiling Brood", () => {
+  it("returns an adult without a Brood if no eggs were laid", () => {
     const world = freshFemaleNight();
     const colony = world.res.colony;
     for (let i = 0; i < 40 && world.res.night.dawn > 0; i++) tickWorld(world, 10);
     const result = finishNight(world, colony);
-    expect(result.kind).toBe("survived");
-    if (result.kind === "survived") {
-      expect(result.spotCeiling).toBe("plain");
-      expect(result.brood.length).toBe(1);
-    }
+    expect(result.kind).toBe("rested");
+    expect(colony.brood).toBeNull();
+    const next = startNight(colony, nextCharacter(colony), { rng: FAIR_RNG });
+    expect(next.res.life).toBeNull();
+    expect(playerState(next)!.mosquito.landedOn).not.toBeNull();
   });
 });
 
 describe("colony sequencing", () => {
   it("plays the oldest rostered card next; an empty roster re-founds", () => {
     const colony = newColony();
-    const card: OffspringCard = { id: "x", name: "Aedes", sex: "male", rarity: "plain", trait: null };
+    const card: OffspringCard = { ...FOUNDER_CARD, id: "x", name: "Aedes", sex: "male" };
     returnToRoster(colony, card);
     expect(nextCharacter(colony)).toBe(card);
     expect(nextCharacter(colony)).toEqual(FOUNDER_CARD);
   });
 
   it("a brood drawn from real blood never runs dry of cards", () => {
-    const brood = drawBrood({ blood: 3, ceiling: "royal", rng: FAIR_RNG });
+    const brood = drawBrood({ habitat: "vase", blood: 3, ceiling: "royal", rng: FAIR_RNG });
     expect(brood.length).toBeGreaterThan(1);
   });
 });
@@ -373,6 +374,7 @@ const _guard: Record<NightResult["kind"], true> = {
   swatted: true,
   starved: true,
   mated: true,
-  maleSurvived: true,
+  rested: true,
+  lostInWater: true,
 };
 void _guard;

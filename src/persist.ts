@@ -1,6 +1,6 @@
 import type { Colony } from "./domain/colony.js";
 import type { OffspringCard } from "./domain/types.js";
-import { newDynasty, remember } from "./domain/dynasty.js";
+import { newDynasty, remember, report } from "./domain/dynasty.js";
 
 const KEY = "bloodbath.save.v1";
 
@@ -49,8 +49,11 @@ export function loadColony(): Colony | null {
         adult.rest = { x: 0, y: 1.5, z: 0, yaw: 0, pitch: 0 };
       }
     }
+    // Earlier bloodlines had no geography. Keep their adults, pending Brood,
+    // ancestry, adaptations and unlocks; give them a whole season to explore.
+    const migrated = !data.dynasty?.explored;
     const colony: Colony = {
-      dynasty: data.dynasty ?? newDynasty(),
+      dynasty: migrated ? newDynasty() : data.dynasty,
       endlessUnlocked: data.endlessUnlocked ?? false,
       population: data.population,
       sp: data.sp ?? 0,
@@ -58,11 +61,27 @@ export function loadColony(): Colony | null {
       roster: data.roster ?? [],
       brood: data.brood ?? null,
       generation: data.generation ?? 1,
-      night: data.dynasty ? data.night : 1,
+      night: migrated ? 1 : data.night,
     };
-    if (!data.dynasty) {
-      colony.dynasty.peak = colony.population;
-      for (const member of colony.roster) remember(colony, member);
+    if (migrated) {
+      const previous = data.dynasty;
+      const d = colony.dynasty;
+      if (previous) {
+        d.peak = previous.peak;
+        d.family = previous.family;
+        d.blood = previous.blood;
+        d.feedingRuns = previous.feedingRuns;
+        d.courtships = previous.courtships;
+        d.heritage = previous.heritage;
+        d.reserve = previous.reserve;
+        d.endless = previous.endless;
+        if (previous.ending === "lastEgg" || previous.ending === "collapse") d.ending = previous.ending;
+      } else {
+        d.peak = colony.population;
+      }
+      d.emerged = colony.roster.some(member => member.rest) || d.feedingRuns > 0;
+      if (!d.ending) for (const member of colony.roster) remember(colony, member);
+      report(colony, "A new season begins. Explore the neighborhood beyond the Bedroom window.");
     }
     return colony;
   } catch {

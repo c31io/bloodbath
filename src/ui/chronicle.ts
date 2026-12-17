@@ -1,9 +1,11 @@
 import { FOUNDER_CARD, type Colony } from "../domain/colony.js";
 import {
-  DEADLINE, DOMINION, MUTATIONS, THRESHOLDS, milestones, objective, responses,
+  DEADLINE, LEGACY_POPULATION, MUTATIONS, THRESHOLDS, legacyReady, milestones, objective, responses,
   type Ancestor, type Mutation,
 } from "../domain/dynasty.js";
 import { TRAITS, type HabitatId, type OffspringCard } from "../domain/types.js";
+import { season, settled, TERRITORIES, territoryOf } from "../domain/territory.js";
+import { EGG_SPOTS } from "../game/bedroom.js";
 import { HABITATS } from "../game/life.js";
 
 // Names, death notices and news may come from a saved bloodline.
@@ -14,23 +16,32 @@ export function text(value: string): string {
 export function stats(colony: Colony): string {
   const night = colony.dynasty.endless ? `${colony.night} · Endless` : `${colony.night} / ${DEADLINE}`;
   const generation = colony.dynasty.family.reduce((n, member) => Math.max(n, member.generation), 1);
-  return `<p class="stats">Night ${night} · Generation ${generation} · Population ${colony.population} · ${colony.sp} Skill Points</p>`;
+  const population = colony.dynasty.ending === "collapse" ? 0 : colony.population;
+  return `<p class="stats">Night ${night} · Generation ${generation} · Population ${population} · ${colony.sp} Skill Points</p>`;
 }
 
 export function routes(colony: Colony): string {
-  if (colony.dynasty.endless) return `<p>Keep the bloodline alive. In Endless Survival there is no fumigation deadline or Population victory.</p>`;
-  return `<div class="routes">
-    <p><b>Freedom</b> Prepare the colony, then fly through the window on Night ${DEADLINE}, before fumigation.</p>
-    <p><b>Dominion</b> Reach ${DOMINION} Population to drive the Hosts out of the Bedroom.</p>
-  </div>`;
+  if (colony.dynasty.endless) return `<p class="routes">There’s no winter in Endless Survival. Keep the bloodline alive for as many Nights as you can.</p>`;
+  const origin = !colony.dynasty.family.length ? "A single egg stirs beneath the lily pads. " : "";
+  return `<p class="routes">${origin}Before winter, raise a colony of <b>${LEGACY_POPULATION}</b> and lay eggs in <b>three outdoor territories</b>, including one across the street.</p>`;
 }
 
 export function briefing(colony: Colony): string {
   const { chapter, goal, progress, complete } = objective(colony);
-  const { news } = colony.dynasty;
+  const { news, endless } = colony.dynasty;
+  const last = !endless && colony.night === DEADLINE;
+  const victory = !endless && colony.brood && legacyReady({ ...colony, population: colony.population + 1 });
+  const next = !!colony.brood && !last && !victory;
+  const dusk = next ? { ...colony, night: colony.night + 1 } : colony;
+  const sky = season(dusk);
+  const wind = sky.gusts ? "Gusts" : "Light breeze";
+  const weather = `${wind}${sky.rain ? " · Rain & a fresh puddle" : sky.gathering ? " · Backyard gathering" : " · Garden walker"}`;
+  const forecast = victory ? "Choose an Offspring to secure your Legacy."
+    : last ? "Winter arrives at dawn" : `${next ? "Next dusk" : "Tonight"} · ${weather}`;
   return `<div class="briefing">
     <b>${text(chapter)}</b><span>${complete ? "Complete · " : ""}${text(progress)}</span>
     <p>${text(goal)}</p>
+    <small>${forecast}</small>
   </div>${news.length ? `<p class="bulletin">${text(news[0]!)}</p>` : ""}`;
 }
 
@@ -46,7 +57,7 @@ export function records(colony: Colony): string {
   return `<div class="records">
     <span><b>${d.peak}</b>Peak Population</span><span><b>${d.blood.toFixed(2)} ml</b>Blood</span>
     <span><b>${d.feedingRuns}</b>Feeding Runs</span><span><b>${d.courtships}</b>Courtships</span>
-  </div><p class="champion"><b>Longest-lived</b> · ${champion}</p>`;
+  </div><p class="champion">${d.explored.length} territories discovered · ${settled(colony)} established outdoors<br><b>Longest-lived</b> · ${champion}</p>`;
 }
 
 function chapters(colony: Colony): string {
@@ -57,21 +68,35 @@ function chapters(colony: Colony): string {
       <span>${text(m.range)}</span><div><b>${text(m.chapter)}</b><br>${text(m.goal)}</div>
       <strong>${m.complete ? "Complete<br>" : ""}${text(m.progress)}</strong>
     </li>`).join("")}</ol>
-    <p>You can catch up after a chapter ends. For Freedom, keep three Egg Spots occupied and a winged mosquito alive to guide the swarm.</p>
-    <p>Fly high in the fan above the room’s center for ${THRESHOLDS.wings} seconds in total. Choose the first winged female in your next Brood. Click near the right window pane on two different Nights from Night 24, then click there to escape on Night ${DEADLINE}.</p>`;
+    <p>Chapters can overlap. Complete all seven by the end of Night ${DEADLINE} for <b>Legacy</b> and Endless Survival. Choosing from the final Brood still counts.</p>
+    <p>Gusts first arrive on Night 2 and rain on Night 3. Spend time outdoors, then lay eggs or live until dawn to earn Adaptation. You can rest under a leaf.</p>
+    <p>For Dispersal, take a meal back across the street. Lay in the orchard’s barrel or the tire at the construction site. Both count toward Expansion, too.</p>`;
   return `<h2>Chapters</h2>${stats(colony)}${routes(colony)}${timeline}`;
 }
 
-function bedroom(colony: Colony): string {
-  const { occupied, reserve, news } = colony.dynasty;
-  const spots = (Object.keys(occupied) as HabitatId[]).map(id => `${HABITATS[id].name} · Night ${occupied[id]}`);
-  const changes = responses(colony);
-  return `<h2>The Bedroom</h2>${stats(colony)}
+function habitats(colony: Colony): string {
+  const { occupied, explored, reserve, news } = colony.dynasty;
+  const places = explored.map(id => TERRITORIES[id]).join(" · ");
+  const permanent: HabitatId[] = ["pond", "birdbath", "pool", "barrel", "tire"];
+  const entries = permanent.map(id => {
+    const territory = territoryOf(id);
+    const site = HABITATS[id];
+    const status = occupied[id] ? `Laid Night ${occupied[id]}` : explored.includes(territory) ? "Visited" : "Unexplored";
+    const area = site.name === TERRITORIES[territory] ? "" : ` · ${TERRITORIES[territory]}`;
+    return `<li><div><b>${site.name}</b>${area}<small>${site.description} · ${EGG_SPOTS[id].quality} potential</small></div><strong>${status}</strong></li>`;
+  });
+  const other = (Object.keys(occupied) as HabitatId[]).filter(id => !permanent.includes(id))
+    .map(id => `${HABITATS[id].name} · Night ${occupied[id]}`);
+  return `<h2>Neighborhood</h2>${stats(colony)}
     <section>
-      <p><b>Occupied</b> · ${spots.join(" / ") || "No Egg Spots yet"}</p>
-      <p><b>The Last Egg</b> · ${reserve ? `${text(reserve.name)} is sheltered in the vase.` : "Lay a Brood with at least two choices in the forgotten vase to shelter a spare egg."}</p>
-      ${changes.length ? `<ul>${changes.map(change => `<li>${text(change)}</li>`).join("")}</ul>` : ""}
-      <p>Repeat human bites bring a blanket. A growing swarm brings the fan, then a net. Repeated use puts the glass at risk. Three Egg Spots or Night 13 bring repellent.</p>
+      <h3>Night ${colony.night} · Outside & in</h3>
+      <ul>${responses(colony).map(change => `<li>${text(change)}</li>`).join("")}</ul>
+      <h3>Habitats · ${settled(colony)} established outdoors</h3>
+      <p><b>Discovered</b> · ${places || "The first flight awaits"}</p>
+      <ul class="genes">${entries.join("")}</ul>
+      <p>The street puddle takes eggs only on rainy Nights. It lasts long enough for the next hatch. Puddles and indoor water can grow your Population, but don’t count toward Expansion.</p>
+      ${other.length ? `<p><b>Other Egg Spots</b> · ${other.join(" / ")}</p>` : ""}
+      <p><b>The Last Egg</b> · ${reserve ? `${text(reserve.name)} is sheltered at ${HABITATS[reserve.habitat].name}.` : "Lay a Brood with at least two choices in the garden pond or forgotten vase to shelter a spare egg."}</p>
     </section>
     ${news.length ? `<section><h3>Night reports</h3><ul>${news.map(entry => `<li>${text(entry)}</li>`).join("")}</ul></section>` : ""}`;
 }
@@ -125,7 +150,7 @@ function inheritance(colony: Colony): string {
     <h3>Traits</h3><ul class="trait-list">${Object.values(TRAITS).map(t => `<li><b>${t.name}</b> · ${t.description}</li>`).join("")}</ul>`;
 }
 
-const pages = { Chapters: chapters, Bedroom: bedroom, Family: family, Inheritance: inheritance };
+const pages = { Chapters: chapters, Habitats: habitats, Family: family, Inheritance: inheritance };
 type Page = keyof typeof pages;
 
 // Keep the underlying Brood and its keyboard focus intact while reading the chronicle.

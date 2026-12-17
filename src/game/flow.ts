@@ -1,21 +1,24 @@
 import { World } from "../ecs/ecs.js";
 import { BLOOD_CAPACITY, drawBrood } from "../domain/brood.js";
 import { adapt, hasMutation, inherit, recordDeath, remember, report } from "../domain/dynasty.js";
-import { arrangeBedroom, conditionsFor } from "./conditions.js";
+import { indoors, territoryAt } from "../domain/territory.js";
+import { createOutdoors } from "./outdoors.js";
+import { spawnRoamers } from "./roamers.js";
+import { LEAVES } from "./block.js";
+import { arrangeNeighborhood, conditionsFor } from "./conditions.js";
 import { createSwarm } from "./swarm.js";
 import {
-  advanceNight,
-  endBloodline,
+  resolveSeason,
   gainSkillPoints,
   killMosquito,
   returnToRoster,
   type Colony,
 } from "../domain/colony.js";
 import type { OffspringCard, SpotQuality, TraitId } from "../domain/types.js";
-import { BEDROOM, EGG_SPOTS } from "./bedroom.js";
+import { EGG_SPOTS } from "./bedroom.js";
 import { awaken } from "./life.js";
-import { buildBedroom } from "./spawn.js";
-import { makePlume, type Mosquito, type Mods } from "./components.js";
+import { buildNeighborhood } from "./spawn.js";
+import type { Mosquito, Mods } from "./components.js";
 import { registerLogicSystems } from "./systems.js";
 import {
   DAWN_SECONDS,
@@ -36,12 +39,12 @@ export interface StartNightOpts {
   input?: NightInput;
 }
 
-/** Build a fresh Night world: Bedroom, playable mosquito, female NPC for males. */
+/** Rebuild the neighborhood from the saved season and return the chosen mosquito. */
 export function startNight(colony: Colony, character: OffspringCard, opts: StartNightOpts): NightWorld {
   const world = new World<NightResources>();
-  buildBedroom(world);
-  remember(colony, character);
   world.res.conditions = conditionsFor(colony);
+  buildNeighborhood(world);
+  remember(colony, character);
 
   const mods = computeMods(character, colony);
   const player = world.entity();
@@ -61,7 +64,7 @@ export function startNight(colony: Colony, character: OffspringCard, opts: Start
     escapeTime: 0,
     feeding: false,
     alive: true,
-    yaw: rest?.yaw ?? Math.atan2(pos.x, pos.z),
+    yaw: rest?.yaw ?? (indoors(pos) ? Math.atan2(pos.x, pos.z) : Math.atan2(pos.x, pos.z + 6.5)),
     pitch: rest?.pitch ?? 0.12,
     roll: 0,
     ...mods,
@@ -71,9 +74,8 @@ export function startNight(colony: Colony, character: OffspringCard, opts: Start
 
   if (character.sex === "male") {
     const female = world.entity();
-    world.add(female, "pos", { ...BEDROOM.femaleCenter.anchor });
+    world.add(female, "pos", { ...EGG_SPOTS.pond.anchor, y: 1.7 });
     world.add(female, "femalePath", { t: 0 });
-    world.add(female, "plume", makePlume(BEDROOM.femaleCenter.anchor, 0.8));
   }
 
   world.res.life = rest ? null : awaken(character.habitat, colony.skills.has("rapidDevelopment"), hasMutation(character, "gills"));
@@ -85,8 +87,9 @@ export function startNight(colony: Colony, character: OffspringCard, opts: Start
     capacity: BLOOD_CAPACITY + (hasMutation(character, "reservoir") ? 1 : 0),
     fedOnHuman: false,
     spraying: false,
-    rallied: false,
-    exitProgress: 0,
+    territory: territoryAt(pos),
+    outsideSeconds: 0,
+    hazard: null,
     eggSpot: null,
     rest: rest ?? null,
     sips: 0,
@@ -99,7 +102,9 @@ export function startNight(colony: Colony, character: OffspringCard, opts: Start
   world.res.rng = opts.rng;
   world.res.character = character;
 
-  arrangeBedroom(world);
+  world.res.roamers = spawnRoamers(world);
+  arrangeNeighborhood(world);
+  world.res.outdoors = createOutdoors(world);
   world.res.swarm = createSwarm(world);
   registerLogicSystems(world);
   return world;
@@ -127,7 +132,7 @@ export type NightResult =
   | { kind: "starved"; collapsed: boolean }
   | { kind: "mated"; sp: number; collapsed: boolean }
   | { kind: "lostInWater"; collapsed: boolean }
-  | { kind: "escaped" }
+  | { kind: "lostOutside"; cause: string; collapsed: boolean }
   | { kind: "rested" };
 
 /** Close the Night and apply every colony consequence. */
@@ -136,33 +141,30 @@ export function finishNight(world: NightWorld, colony: Colony): NightResult {
   const d = colony.dynasty;
   if (night.outcome !== "lostInWater") {
     const entry = remember(colony, character);
-    if (night.outcome === "alive" || night.outcome === "escaped") entry.nights++;
+    if (night.outcome === "alive") entry.nights++;
     entry.blood += night.blood;
     d.blood += night.blood;
     if (night.fedOnHuman && ++d.humanFeeds === 2) {
       report(colony, "The human pulled up a blanket. Look for the exposed face.");
     }
     if (night.blood >= 2) adapt(colony, "reservoir", 1);
-    if (conditions.repellent && night.outcome === "alive") d.escapedSpray = true;
+    if (!d.adapted && night.outcome === "alive" && night.outsideSeconds > 0 && (conditions.gusts || conditions.rain)) {
+      d.adapted = true;
+      report(colony, conditions.rain ? "Survived the rain." : "Survived the gusts.");
+    }
   }
   const result = settleNight(world, colony);
-  if (conditions.windowOpen && !d.ending && night.outcome !== "lostInWater") {
-    for (const member of colony.roster) recordDeath(colony, member, "Fumigation");
-    endBloodline(colony);
-  }
-  if (night.outcome !== "lostInWater") advanceNight(colony);
+  if (night.outcome !== "lostInWater") resolveSeason(colony);
   return result;
 }
 
 function settleNight(world: NightWorld, colony: Colony): NightResult {
   const { night, rng, character } = world.res;
   const d = colony.dynasty;
-  if (night.outcome === "escaped") {
-    d.ending = "freedom";
-    colony.endlessUnlocked = true;
-    returnToRoster(colony, restingAdult(world));
-    report(colony, "The dynasty has reached the lily pond and established a new colony.");
-    return { kind: "escaped" };
+  if (night.outcome === "lostOutside") {
+    const cause = night.hazard!;
+    recordDeath(colony, character, cause);
+    return { kind: "lostOutside", cause, ...killMosquito(colony) };
   }
   if (night.outcome === "swatted" || night.outcome === "starved" || night.outcome === "lostInWater") {
     recordDeath(colony, character, { swatted: "Swat", starved: "Energy depleted", lostInWater: "Lost in water" }[night.outcome]);
@@ -184,6 +186,7 @@ function settleNight(world: NightWorld, colony: Colony): NightResult {
   const ceiling = EGG_SPOTS[night.eggSpot].quality;
   const brood = drawBrood({ habitat: night.eggSpot, blood: night.blood, capacity: night.capacity, ceiling, rng });
   d.occupied[night.eggSpot] = colony.night;
+  if (night.eggSpot === "barrel" || night.eggSpot === "tire") d.dispersed = true;
   d.feedingRuns++;
   if (night.eggSpot === "glass") d.glassUses++;
   inherit(d, character, brood, rng);
@@ -191,10 +194,24 @@ function settleNight(world: NightWorld, colony: Colony): NightResult {
   return { kind: "survived", brood, spotCeiling: ceiling };
 }
 
-/** At dawn, use the last perch, or settle near the final position if still flying. */
+/** If no perch was chosen, shelter below a nearby leaf until next dusk. */
 export function restingAdult(world: NightWorld): OffspringCard {
   const { character, night } = world.res;
+  if (night.rest) return { ...character, rest: night.rest };
   const { pos, mosquito } = playerState(world)!;
-  return { ...character, rest: night.rest ?? { ...pos, yaw: mosquito.yaw, pitch: mosquito.pitch } };
+  const rest = { ...pos, yaw: mosquito.yaw, pitch: mosquito.pitch };
+  if (!indoors(pos)) {
+    let nearest = Infinity;
+    for (const { center, size } of LEAVES) {
+      const distance = (center.x - pos.x) ** 2 + (center.z - pos.z) ** 2;
+      if (distance < nearest) {
+        rest.x = center.x;
+        rest.y = center.y - size.y / 2 - 0.06;
+        rest.z = center.z;
+        nearest = distance;
+      }
+    }
+  }
+  return { ...character, rest };
 }
 

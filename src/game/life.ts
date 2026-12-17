@@ -2,6 +2,12 @@ import type { HabitatId } from "../domain/types.js";
 import type { NightInput } from "./night.js";
 
 export const HABITATS = {
+  pond: { name: "Garden pond", description: "Plentiful food beneath the lily pads", food: 18, interval: Infinity },
+  barrel: { name: "Rain barrel", description: "Rich food · competing larvae", food: 18, interval: 15 },
+  birdbath: { name: "Birdbath", description: "Birds disturb the surface", food: 13, interval: 8 },
+  pool: { name: "Swimming pool", description: "Scarce food · strong filter currents", food: 8, interval: Infinity },
+  tire: { name: "Discarded tire", description: "Rich food · a lurking predator", food: 16, interval: Infinity },
+  puddle: { name: "Rain puddle", description: "Temporary water · frequent raindrops", food: 12, interval: 6 },
   glass: { name: "Drinking glass", description: "Scarce food · still water", food: 6, interval: Infinity },
   saucer: { name: "Plant saucer", description: "Rich food · a hungry rival", food: 15, interval: 13 },
   bowl: { name: "Cat’s water bowl", description: "A thirsty cat disturbs the surface", food: 10, interval: 6 },
@@ -65,14 +71,21 @@ function hatch(life: Life, rng: () => number): void {
     // Stratify horizontally, including a first meal a short dive below the egg.
     life.food.push({
       x: 1 + (i + rng()) * 14 / habitat.food,
-      y: 1.3 + rng() * 5.8,
+      y: 1.3 + rng() * (life.habitat === "pond" ? 4.2 : 5.8),
     });
   }
   Object.assign(life.food[Math.floor(habitat.food / 2)]!, { x: 8, y: 2.3 });
-  if (life.habitat === "saucer") life.rival = { x: 2, y: 3, vx: 0, vy: 0 };
-  if (life.habitat === "drain" || life.habitat === "bowl") {
+  if (life.habitat === "saucer" || life.habitat === "barrel") {
+    life.rival = { x: 2, y: 3, vx: 0, vy: 0 };
+  }
+  if (life.habitat === "drain" || life.habitat === "bowl" || life.habitat === "tire") {
     life.predator = { x: 14, y: 6, vx: -1.5, vy: 0 };
   }
+}
+
+/** Shared with the streaks marking the still band and return flow in the pool. */
+export function poolCurrent(depth: number): number {
+  return 2.2 * Math.tanh(4 - depth);
 }
 
 function swim(life: Life, input: NightInput, dt: number): void {
@@ -82,7 +95,8 @@ function swim(life: Life, input: NightInput, dt: number): void {
   const dy = Number(dive) - Number(rise);
   const pupa = life.phase === "pupa";
   const stroke = (pupa ? 4 : 3.6) + 0.8 * Math.sin(life.age * 14);
-  life.current = life.habitat === "drain" ? 2.5 * Math.sin(life.age * 1.15 + life.y * 0.4) : 0;
+  if (life.habitat === "pool") life.current = poolCurrent(life.y);
+  else if (life.habitat === "drain") life.current = 2.5 * Math.sin(life.age * 1.15 + life.y * 0.4);
   const response = 1 - Math.exp(-dt * 11);
   life.vx += (dx * stroke + life.current * (life.deepBreath ? 0.4 : 1) - life.vx) * response;
   life.vy += ((dy ? dy * stroke : pupa ? -1.65 : -0.18) - life.vy) * response;

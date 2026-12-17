@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FOUNDER_CARD, newColony, nextCharacter, promoteOffspring, restart, type Colony } from "../domain/colony.js";
-import { flightReady, milestones, objective } from "../domain/dynasty.js";
+import { DEADLINE, milestones, objective } from "../domain/dynasty.js";
+import { season, settled } from "../domain/territory.js";
 import type { HabitatId, OffspringCard } from "../domain/types.js";
 import { loadColony, saveColony } from "../persist.js";
 import { EGG_SPOTS } from "./bedroom.js";
-import { SPRAY, WINDOW } from "./conditions.js";
+import { SPRAY } from "./conditions.js";
 import { inFlight } from "./flight.fixture.js";
 import { finishNight, startNight } from "./flow.js";
 import { canRest, DAWN_SECONDS, hostOfKind, hostStateOf, playerState, type NightWorld } from "./night.js";
@@ -55,15 +56,6 @@ function perch(w: NightWorld) {
   finishNight(w, w.res.colony);
 }
 
-function visitWindow(w: NightWorld) {
-  Object.assign(playerState(w)!.pos, WINDOW, { z: -2 });
-  w.update(0.01);
-  const action = w.res.night.action?.kind;
-  w.res.input.interactPressed = true;
-  w.update(0.01);
-  return action;
-}
-
 function storage(initial = "") {
   let saved = initial;
   vi.stubGlobal("localStorage", { getItem: () => saved, setItem: (_: string, data: string) => { saved = data; } });
@@ -71,7 +63,7 @@ function storage(initial = "") {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the dynasty", () => {
-  it("plays all 30 Nights, recovers an occupied Egg Spot, rallies once per Night and leaves with the colony", () => {
+  it("retains family links, selection and a stable forecast across reloads", () => {
     storage();
     let c = newColony();
     const foundress = feedOnHuman(adult(c));
@@ -92,86 +84,80 @@ describe("the dynasty", () => {
     expect(defended.res.conditions.repellent).toBe(true);
     played = lay(defended, "bowl");
     expect(c.dynasty.peak).toBe(5);
-    expect(c.dynasty.escapedSpray).toBe(true);
+    const forecast = season(c);
     saveColony(c, played);
     c = loadColony()!;
+    expect(season(c)).toEqual(forecast);
     expect(c.dynasty.family.at(-1)?.motherId).toBe(played.motherId);
     expect(c.dynasty.feedingRuns).toBe(4);
+    expect(settled(c)).toBe(0);
     while (c.night < 13) perch(adult(c));
     expect(c.dynasty.occupied.glass).toBeUndefined();
-    expect(objective(c).goal).toContain("three Egg Spots");
-    played = lay(adult(c), "saucer");
-    perch(adult(c, played));
-    while (c.night < 23) perch(adult(c));
-    const early = adult(c);
-    Object.assign(playerState(early)!.pos, WINDOW);
-    early.update(0.02);
-    expect(early.res.night.action?.kind).not.toBe("rally");
-    perch(early);
-    const first = adult(c);
-    expect(visitWindow(first)).toBe("rally");
-    expect(first.res.night.action?.kind).not.toBe("rally");
-    expect(c.dynasty.rallies).toBe(1);
-    perch(first);
-    while (c.night < 30) perch(adult(c));
-    const last = adult(c);
-    expect(flightReady(c)).toBe(false);
-    expect(visitWindow(last)).toBe("rally");
-    expect(flightReady(c)).toBe(true);
-    expect(visitWindow(last)).toBe("escape");
-    const remaining = last.res.night.dawn;
-    for (let i = 0; i < 101; i++) last.update(0.05);
-    expect(last.res.night.dawn).toBe(remaining);
-    expect(playerState(last)!.pos.z).toBeCloseTo(-4.2);
-    expect(last.res.swarm.members.every(m => m.pos.z < -3)).toBe(true);
-    expect(finishNight(last, c).kind).toBe("escaped");
-    expect(c.dynasty.ending).toBe("freedom");
-    expect(milestones(c).every(m => m.complete)).toBe(true);
-    expect(c.dynasty.family.reduce((n, a) => n + a.nights, 0)).toBe(30);
-    expect(c.endlessUnlocked).toBe(true);
-  });
-
-  it("awards Dominion on selection, persists the win and lifts the deadline only in endless survival", () => {
-    storage();
-    let c = newColony();
-    let played = FOUNDER_CARD;
-    for (let i = 1; i < 18; i++) played = lay(adult(c, played), "vase");
-    expect(c.dynasty.ending).toBe("dominion");
-    expect(c.roster).toHaveLength(18);
-    saveColony(c);
-    c = restart(loadColony()!, true);
-    c.night = 30;
-    const w = adult(c);
-    expect(w.res.conditions.windowOpen).toBe(false);
-    perch(w);
-    expect(c.night).toBe(31);
     expect(c.dynasty.ending).toBeNull();
   });
 
-  it.each([0.35, 0.5])("fumigates everyone except a protected egg from a %s ml vase Brood", blood => {
+  it.each([1, 27])("establishes Legacy entirely outdoors starting on Night %i, including the last possible Brood", start => {
+    storage();
+    const c = newColony();
+    c.night = start;
+    let played = FOUNDER_CARD;
+    for (const habitat of ["pond", "birdbath", "pool", "barrel"] as const) {
+      const w = startNight(c, played, { rng });
+      expect(w.res.life!.habitat).toBe(played.habitat);
+      Object.assign(w.res.life!, { phase: "emergence", age: 8 });
+      w.res.input.spacePressed = true;
+      w.update(0.05);
+      w.update(0.05);
+      expect(c.dynasty.emerged).toBe(true);
+      if (habitat !== "barrel") {
+        played = lay(w, habitat);
+        expect(c.dynasty.ending).toBeNull();
+        continue;
+      }
+      expect(objective(c).chapter).toBe("Dispersal");
+      Object.assign(playerState(w)!.pos, EGG_SPOTS.barrel.anchor, { y: 1.1 });
+      w.res.night.blood = 1;
+      w.res.input.interactPressed = true;
+      w.update(0.02);
+      finishNight(w, c);
+      expect(c.dynasty.ending).toBeNull();
+      saveColony(c);
+    }
+    const saved = loadColony()!;
+    expect(saved.night).toBe(start + 3);
+    promoteOffspring(saved, saved.brood![0]!);
+    expect(saved.dynasty.ending).toBe("legacy");
+    expect(saved.dynasty.explored).not.toContain("bedroom");
+    expect(saved.population).toBe(5);
+    expect(saved.roster).toHaveLength(5);
+    expect(milestones(saved).every(m => m.complete)).toBe(true);
+    expect(saved.endlessUnlocked).toBe(true);
+    const endless = restart(saved, true);
+    endless.night = DEADLINE;
+    perch(adult(endless));
+    expect(endless.night).toBe(DEADLINE + 1);
+    expect(endless.dynasty.ending).toBeNull();
+  });
+
+  it.each([0.35, 0.5])("resolves the last pond Brood before winter at %s ml", blood => {
     const c = newColony();
     c.skills.add("keenSense");
-    const chosen = lay(adult(c), "vase", blood);
-    c.night = 30;
-    const w = adult(c, chosen);
-    expect(visitWindow(w)).toBe("rally");
-    expect(w.res.night.action?.kind).not.toBe("escape");
-    w.res.night.dawn = 0.02;
-    w.update(0.03);
-    finishNight(w, c);
+    c.night = DEADLINE;
+    const chosen = lay(adult(c), "pond", blood);
     expect(c.dynasty.ending).toBe(blood < 0.5 ? "collapse" : "lastEgg");
-    expect(c.dynasty.family.every(a => a.death === "Fumigation" && a.died === 30)).toBe(true);
+    expect(c.dynasty.family.every(a => a.death === "Winter" && a.died === DEADLINE)).toBe(true);
     const next = restart(c, false);
     const egg = nextCharacter(next);
-    expect(egg.habitat).toBe(blood < 0.5 ? "glass" : "vase");
+    expect(egg.habitat).toBe("pond");
     expect(egg.id).not.toBe(chosen.id);
+    expect(egg.id === FOUNDER_CARD.id).toBe(blood < 0.5);
     expect(next.skills.has("keenSense")).toBe(true);
     expect(next.dynasty.reserve).toBeNull();
     expect(next.night).toBe(1);
     expect(startNight(next, egg, { rng }).res.life?.phase).toBe("egg");
   });
 
-  it("does not let rest bypass a committed Swat, an early perch or the deadline", () => {
+  it("does not let rest bypass a committed Swat, an early perch or winter", () => {
     const c = newColony();
     const w = adult(c);
     Object.assign(playerState(w)!.pos, { x: -1.95, y: 0.85, z: -1.3 });
@@ -191,7 +177,11 @@ describe("the dynasty", () => {
     c.night = 30;
     const deadline = startNight(c, nextCharacter(c), { rng });
     deadline.res.night.dawn = 80;
-    expect(canRest(deadline)).toBe(false);
+    expect(canRest(deadline)).toBe(true);
+    deadline.res.input.restPressed = true;
+    deadline.update(0.05);
+    finishNight(deadline, c);
+    expect(c.dynasty.ending).toBe("collapse");
   });
 
   it("retains a pre-campaign adult, Skills and Population without inheriting an expired deadline", () => {

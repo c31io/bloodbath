@@ -3,8 +3,8 @@ import { hasMutation } from "../domain/dynasty.js";
 import { SWAT_DELAY } from "../domain/suspicion.js";
 import { EGG_SPOTS } from "./bedroom.js";
 import type { Water } from "./effects.js";
-import type { NightWorld } from "./night.js";
-import { swarmSwat, type Member } from "./swarm.js";
+import { posOf, type NightWorld } from "./night.js";
+import type { Member } from "./swarm.js";
 
 const { cos, sin, PI } = Math;
 const TAU = 2 * PI;
@@ -57,7 +57,11 @@ export class ColonyView {
     const b = this.bodies;
     const { swarm, colony } = world.res;
     b.count = 0;
-    for (const member of swarm.members) this.adult(world, member, t);
+    const eye = posOf(world, swarm.player);
+    for (const m of swarm.members) {
+      const r2 = (eye.x - m.pos.x) ** 2 + (eye.y - m.pos.y) ** 2 + (eye.z - m.pos.z) ** 2;
+      if (r2 > 0.12 ** 2 && r2 < 18 ** 2) this.adult(world, m, t, r2);
+    }
     // A shared resonance wave connects the pair only once they meet.
     if (swarm.pair?.male.state === "courting") {
       const a = swarm.pair.male.pos, c = swarm.pair.female.pos;
@@ -71,6 +75,7 @@ export class ColonyView {
       }
     }
     for (const water of this.nurseries) {
+      if ((eye.x - water.pos.x) ** 2 + (eye.z - water.pos.z) ** 2 > 10 ** 2) continue;
       const age = colony.night - colony.dynasty.occupied[water.spot.habitat]!;
       this.larvae(water, t, Math.min(1, 0.62 + age * 0.12));
     }
@@ -81,7 +86,7 @@ export class ColonyView {
     }
   }
 
-  private adult(world: NightWorld, m: Member, t: number): void {
+  private adult(world: NightWorld, m: Member, t: number, r2: number): void {
     const { pos, vel, state, card, phase } = m;
     const b = this.bodies;
     const feeding = state === "feeding";
@@ -93,8 +98,19 @@ export class ColonyView {
     const pitch = feeding ? 0.25 + 0.04 * wave : landed ? 0 : -0.38 * Math.tanh(vel.y);
     b.pose.position.copy(pos);
     b.pose.rotation.set(pitch, yaw, down ? PI + wave * 0.5 : pair ? 0.36 * wave : 0, "YXZ");
-    b.pose.scale.setScalar(this.size);
+    b.pose.scale.setScalar(this.size * (landed ? 1 : 1.08 + 0.6 * Math.min(1, r2 / 36)));
     b.pose.updateMatrix();
+    const wing = pair ? 0xffbde5 : card.sex === "female" ? 0xd9cfff : 0x89f5fd;
+    if (r2 > 49) {
+      // Preserve the band colour and wing flashes when the legs are subpixel.
+      b.oval(0, 0.2, 0, 0.24, 0.24, 0.48, ink);
+      b.oval(0, 0.26, -0.34, 0.19, 0.19, 0.21, bands[card.rarity]);
+      const flap = landed ? 0 : 0.48 + 0.5 * sin(t * 76 + phase);
+      for (let s = -1; s <= 1; s += 2) {
+        b.oval(s * 0.42, 0.37 + flap * 0.3, -0.13, 0.42, 0.095, 0.16, wing, 0, s * 0.3, s * flap);
+      }
+      return;
+    }
 
     // Indigo thorax, clubbed antennae and long proboscis, like the hero GLB.
     b.oval(0, 0.19, 0, 0.17, 0.15, 0.21, shell);
@@ -109,7 +125,6 @@ export class ColonyView {
     const length = hasMutation(card, "wings") ? 0.48 : 0.36;
     const flap = landed ? 0.09 : down ? -0.5 : 0.47 + 0.5 * sin(t * 76 + phase);
     const sweep = landed ? 0.98 : 0.3;
-    const wing = pair ? 0xffbde5 : card.sex === "female" ? 0xd9cfff : 0x89f5fd;
     for (let s = -1; s <= 1; s += 2) {
       b.oval(0.085 * s, 0.25, 0.38, 0.092, 0.097, 0.077, 0xf2fcff);
       b.oval(0.09 * s, 0.26, 0.434, 0.049, 0.058, 0.041, ink);
@@ -122,7 +137,7 @@ export class ColonyView {
         -length * sin(sweep) * cos(flap), length, 0.043, 0.113, wing, 0, s * sweep, s * flap);
     }
     // A closing corona over the threatened feeder; the Host also winds up.
-    const swat = feeding && m.host ? swarmSwat(world, m.host) : null;
+    const swat = feeding ? world.res.swarm.visits.find(v => v.visitor === m)!.alert.swatIn : null;
     if (swat !== null) {
       const r = 0.48 + swat / SWAT_DELAY;
       for (let i = 0; i < 10; i++) {
@@ -141,7 +156,7 @@ export class ColonyView {
       const r = radius * (0.5 + 0.13 * sin(i + t * 2));
       b.pose.position.set(pos.x + r * sin(a), pos.y + 0.002, pos.z + r * cos(a));
       b.pose.rotation.set(0, a + PI / 2, 0);
-      b.pose.scale.setScalar(radius * growth);
+      b.pose.scale.setScalar(Math.min(radius, 0.26) * growth);
       b.pose.updateMatrix();
       b.oval(0, 0, 0.22, 0.104, 0.072, 0.111, 0xffdf88);
       for (let s = -1; s <= 1; s += 2) b.oval(s * 0.048, 0.056, 0.254, 0.026, 0.025, 0.025, ink);

@@ -1,3 +1,4 @@
+import { TERRITORIES, territoryOf } from "../domain/territory.js";
 import { HABITATS, type Life } from "../game/life.js";
 
 function instruction(life: Life): string {
@@ -14,6 +15,7 @@ function instruction(life: Life): string {
   if (life.phase === "pupa") return life.progress === 1 ? "Rise to the surface to emerge" : "Float to breathe · Dive with S when the water stirs";
   if (life.molt > 0) return `Molted · Instar ${life.instar} of 4`;
   if (life.eaten >= life.needed) return "Well fed · Stay safe until you transform";
+  if (life.habitat === "pool") return "Collect glowing food · Dive past halfway to ride the current back";
   if (life.hurt > 0) return "Collect glowing food to recover";
   return "Swim through glowing food · Return to the surface for air";
 }
@@ -67,6 +69,7 @@ export class Growth {
     this.health.style.transform = `scaleX(${life.health})`;
     this.hint.textContent = locked ? instruction(life) : "Click to continue";
     this.hint.classList.toggle("danger", locked && (life.air < 0.33 || life.warning < 2.4 || life.hurt > 0));
-    this.controls.textContent = phase === "egg" ? HABITATS[habitat].description : phase === "emergence" ? "Dusk · The Bedroom" : "A / D swim  ·  W rise  ·  S dive";
+    this.controls.textContent = phase === "egg" ? HABITATS[habitat].description :
+      phase === "emergence" ? `Dusk · ${TERRITORIES[territoryOf(habitat)]}` : "A / D swim  ·  W rise  ·  S dive";
   }
 }

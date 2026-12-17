@@ -1,8 +1,9 @@
 import { hasMutation } from "../domain/dynasty.js";
 import { SWAT_DELAY, type HostKind, type HostStage } from "../domain/suspicion.js";
+import { indoors } from "../domain/territory.js";
 import type { Life } from "../game/life.js";
 import { hostOfKind, hostStateOf, playerState, posOf, type NightWorld, type PlayerRef } from "../game/night.js";
-import { swarmSwat } from "../game/swarm.js";
+import type { Swarm } from "../game/swarm.js";
 
 // Keep just the current transition, even when frames arrive faster than audio renders.
 function glide(param: AudioParam, value: number, now: number, seconds = 0.035): void {
@@ -64,12 +65,14 @@ class HostVoice {
   private readonly fabric;
   private readonly pulse: AudioParam;
   private readonly rate: AudioParam;
-  private id = 0;
+  private id = -1;
+  private visit?: Swarm["visits"][number];
   private stage: HostStage = "asleep";
   private cycle = 0;
   private rustle = 0;
 
-  constructor(ctx: AudioContext, output: AudioNode, noise: AudioBuffer, beat: AudioBuffer, private readonly kind: HostKind) {
+  constructor(ctx: AudioContext, output: AudioNode, noise: AudioBuffer, beat: AudioBuffer,
+    private readonly resident?: Extract<HostKind, "human" | "cat">) {
     const stereo = ctx.createStereoPanner();
     stereo.connect(output);
     this.pan = stereo.pan;
@@ -80,10 +83,11 @@ class HostVoice {
     this.rate = loop(ctx, beat, heart).playbackRate;
   }
 
-  bind(world: NightWorld): void {
-    this.id = hostOfKind(world, this.kind);
-    this.stage = hostStateOf(world, this.id).stage;
-    this.cycle = this.kind === "cat" ? 0.65 : 0.12;
+  bind(world: NightWorld, id = this.resident ? hostOfKind(world, this.resident) : -1): void {
+    this.id = id;
+    this.visit = world.res.swarm.visits.find(v => v.id === id);
+    if (id !== -1) this.stage = hostStateOf(world, id).stage;
+    this.cycle = this.resident === "cat" ? 0.65 : 0.12;
     this.rustle = 0;
   }
 
@@ -94,6 +98,24 @@ class HostVoice {
   }
 
   sync(world: NightWorld, player: PlayerRef, now: number, dt: number): void {
+    // One shared voice follows the nearest neighbour, never switching away
+    // from a meal just because two guests pass one another.
+    let pet = this.resident === "cat";
+    if (!this.resident) {
+      let distance2 = Infinity;
+      let nearest = -1;
+      for (const r of world.res.roamers) {
+        const d = (r.pos.x - player.pos.x) ** 2 + (r.pos.y - player.pos.y) ** 2 + (r.pos.z - player.pos.z) ** 2;
+        const landed = player.mosquito.landedOn === r.id;
+        if (landed || d < distance2) {
+          distance2 = d;
+          nearest = r.id;
+          pet = r.host.kind === "dog";
+          if (landed) break;
+        }
+      }
+      if (nearest !== this.id) this.bind(world, nearest);
+    }
     const pos = posOf(world, this.id);
     const state = hostStateOf(world, this.id);
     const dx = pos.x - player.pos.x;
@@ -103,16 +125,15 @@ class HostVoice {
     const right = dx * Math.cos(yaw) - dz * Math.sin(yaw);
     glide(this.pan, right / Math.max(0.55, distance), now);
 
-    const cat = this.kind === "cat";
     const stress = state.suspicion / 100;
     const proximity = 1 / (1 + 0.32 * distance * distance);
-    this.cycle = (this.cycle + dt * (cat ? 0.48 : 0.3) * (1 + stress * 0.6)) % 1;
+    this.cycle = (this.cycle + dt * (pet ? 0.48 : 0.3) * (1 + stress * 0.6)) % 1;
     const airflow = Math.sin(this.cycle * 2 * Math.PI);
-    glide(this.air.frequency, (cat ? 920 : 580) + airflow * 230, now);
+    glide(this.air.frequency, (pet ? 920 : 580) + airflow * 230, now);
     glide(this.air.volume, proximity * (0.012 + airflow ** 2 * (airflow > 0 ? 0.14 : 0.085)), now);
 
     const near = Math.max(0, Math.min(1, (2.2 - distance) / 1.5));
-    glide(this.rate, (cat ? 1.23 : 0.94) + stress * 0.72, now, 0.1);
+    glide(this.rate, (pet ? 1.23 : 0.94) + stress * 0.72, now, 0.1);
     glide(this.pulse, near * (0.10 + stress * 0.12), now);
 
     // Only rustle on the way up the Suspicion ladder. During the Swat,
@@ -121,7 +142,7 @@ class HostVoice {
     if (this.stage === "asleep" && state.stage === "stirring") this.rustle = 0.42;
     if (state.stage === "awake" && (this.stage === "asleep" || this.stage === "stirring")) this.rustle = 0.7;
     this.stage = state.stage;
-    const incoming = state.swatIn ?? swarmSwat(world, this.kind);
+    const incoming = state.swatIn ?? this.visit?.alert.swatIn ?? null;
     const sweep = incoming === null ? 0 : 1 - incoming / SWAT_DELAY;
     const movement = state.swatIn === null ? this.rustle + sweep * 0.5 : 0.6 + sweep;
     glide(this.fabric.frequency, 900 + this.rustle * 1300 + sweep * 2600, now);
@@ -181,6 +202,96 @@ class SwarmVoice {
   }
 }
 
+/** Stereo field cues are relative to the listener's yaw, not world axes.
+ * Wind arrives from upwind; a vibration points straight to its source. */
+class GardenVoice {
+  private readonly wind;
+  private readonly windPan: AudioParam;
+  private readonly rain: AudioParam;
+  private readonly tremor;
+  private readonly dangerPan: AudioParam;
+  private readonly call: AudioParam;
+  private readonly callPan: AudioParam;
+  private readonly pitch: AudioParam;
+  private female?: number;
+  private chirpAt = 0;
+
+  constructor(ctx: AudioContext, output: AudioNode, noise: AudioBuffer) {
+    const air = ctx.createStereoPanner();
+    air.connect(output);
+    this.windPan = air.pan;
+    this.wind = filteredNoise(ctx, noise, air, 340, 0.8);
+    this.rain = filteredNoise(ctx, noise, output, 3300, 0.6).volume;
+
+    const danger = ctx.createStereoPanner();
+    danger.connect(output);
+    this.dangerPan = danger.pan;
+    this.tremor = filteredNoise(ctx, noise, danger, 120, 1.5);
+
+    const mate = ctx.createStereoPanner();
+    mate.connect(output);
+    this.callPan = mate.pan;
+    const voice = silentGain(ctx, mate);
+    this.call = voice.gain;
+    const tone = ctx.createOscillator();
+    tone.type = "triangle";
+    tone.connect(voice);
+    tone.start();
+    this.pitch = tone.frequency;
+  }
+
+  bind(world: NightWorld, now: number): void {
+    this.female = world.query("femalePath")[0];
+    this.chirpAt = now + 0.8;
+  }
+
+  quiet(now: number): void {
+    glide(this.call, 0, now, 0.012);
+    glide(this.rain, 0, now, 0.012);
+    glide(this.wind.volume, 0, now, 0.012);
+    glide(this.tremor.volume, 0, now, 0.012);
+  }
+
+  sync(world: NightWorld, player: PlayerRef, now: number, cues: Cues): number {
+    const { outdoors, night } = world.res;
+    const { wind, rain, vibration, source } = outdoors;
+    const { pos, mosquito } = player;
+    const outside = !indoors(pos);
+    const cos = Math.cos(mosquito.yaw), sin = Math.sin(mosquito.yaw);
+    const gust = Math.hypot(wind.x, wind.z);
+    glide(this.windPan, (wind.z * sin - wind.x * cos) / (0.6 + gust), now, 0.13);
+    glide(this.wind.frequency, 240 + 380 * gust + 34 * Math.sin(now * 2), now, 0.12);
+    glide(this.wind.volume, outside ? 0.065 + 0.095 * gust : 0, now, 0.16);
+    glide(this.rain, rain * (0.078 + 0.01 * Math.sin(5 * now)), now, 0.12);
+    if (outside && !rain && now >= this.chirpAt) {
+      const hz = 3150 + 230 * Math.sin(now);
+      for (let i = 0; i < 3; i++) cues.note(hz, hz * 1.07, 0.076, 0.009, i * 0.073);
+      this.chirpAt = now + 2.1 + Math.sin(now * 1.33);
+    }
+
+    if (vibration > 0) {
+      const x = source.x - pos.x, z = source.z - pos.z;
+      glide(this.dangerPan, (x * cos - z * sin) / Math.max(0.3, Math.hypot(x, z)), now);
+      glide(this.tremor.frequency, 110 + 165 * vibration, now);
+    }
+    const beat = 0.65 + 0.35 * Math.sin(31 * now);
+    glide(this.tremor.volume, vibration * beat * 0.78, now, 0.016);
+
+    if (this.female === undefined) return 0;
+    const mate = posOf(world, this.female);
+    const dx = mate.x - pos.x, dy = mate.y - pos.y, dz = mate.z - pos.z;
+    const distance2 = dx * dx + dy * dy + dz * dz;
+    const court = night.courtship;
+    const resonance = court.resonance / 100;
+    const pitch = 388 + 16 * resonance + 4 * Math.sin(now * 5);
+    glide(this.callPan, (dx * cos - dz * sin) / Math.sqrt(0.04 + distance2), now);
+    glide(this.pitch, pitch, now);
+    glide(this.call, (outside ? 1 : 0.24) * (0.052 + resonance * 0.025) / (1 + 0.09 * distance2), now);
+    // Match the male's second harmonic to her third as resonance builds.
+    return court.within ? pitch * 1.5 + (1 - resonance) * 8 : 0;
+  }
+}
+
 interface NightLoops {
   volume: AudioParam;
   wingA: AudioParam;
@@ -190,11 +301,12 @@ interface NightLoops {
   feeding: AudioParam;
   hosts: HostVoice[];
   swarm: SwarmVoice;
+  garden: GardenVoice;
 }
 
 function nightLoops(ctx: AudioContext, master: GainNode, noise: AudioBuffer, beat: AudioBuffer): NightLoops {
   const bus = silentGain(ctx, master);
-  // Emergence opens just this pair of oscillators, not the bedroom bus.
+  // Emergence opens just this pair of oscillators, not the adult bus.
   const wings = silentGain(ctx, master);
   const filter = ctx.createBiquadFilter();
   filter.type = "lowpass";
@@ -225,7 +337,12 @@ function nightLoops(ctx: AudioContext, master: GainNode, noise: AudioBuffer, bea
     wings: wings.gain,
     feeding: filteredNoise(ctx, noise, bus, 2100, 1.5).volume,
     swarm: new SwarmVoice(ctx, bus),
-    hosts: [new HostVoice(ctx, bus, noise, beat, "human"), new HostVoice(ctx, bus, noise, beat, "cat")],
+    garden: new GardenVoice(ctx, bus, noise),
+    hosts: [
+      new HostVoice(ctx, bus, noise, beat, "human"),
+      new HostVoice(ctx, bus, noise, beat, "cat"),
+      new HostVoice(ctx, bus, noise, beat),
+    ],
   };
 }
 
@@ -441,6 +558,7 @@ export class BuzzAudio {
         glide(loops.volume, 0, now, 0.012);
         glide(loops.feeding, 0, now, 0.012);
         loops.swarm.quiet(now);
+        loops.garden.quiet(now);
         for (const host of loops.hosts) host.quiet(now);
       }
       if (!player) glide(loops.wings, 0, now, 0.012);
@@ -460,6 +578,7 @@ export class BuzzAudio {
       this.lastDawn = night.dawn;
       this.speed = speed;
       for (const host of loops.hosts) host.bind(world);
+      loops.garden.bind(world, now);
       glide(loops.volume, 1, now, 0.06);
     }
     const dt = this.lastDawn - night.dawn;
@@ -471,7 +590,9 @@ export class BuzzAudio {
     const thrust = !input.brake && (input.forward || input.left || input.right || input.up || input.down);
     const drive = thrust ? (input.boost ? 1 : 0.5) : 0;
     const airspeed = Math.min(speed, 4);
-    const hz = perched ? 310 : 410 + airspeed * 82 + drive * 115 + acceleration * 70;
+    this.cues ??= new Cues(ctx, this.master!);
+    const duet = loops.garden.sync(world, player, now, this.cues);
+    const hz = perched ? 310 : duet || 410 + airspeed * 82 + drive * 115 + acceleration * 70;
     glide(loops.wingA, hz, now, 0.055);
     glide(loops.wingB, hz * (1.012 + drive * 0.008), now, 0.055);
     glide(loops.cutoff, perched ? 450 : 800 + drive * 1100 + acceleration * 600, now);

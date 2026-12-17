@@ -15,7 +15,9 @@ function swimFor(w: NightWorld, seconds: number) {
 }
 
 function hatch(habitat: HabitatId) {
-  const w = startNight(newColony(), { ...FOUNDER_CARD, habitat }, { rng });
+  const colony = newColony();
+  if (habitat === "puddle") colony.night = 4;
+  const w = startNight(colony, { ...FOUNDER_CARD, habitat }, { rng });
   swimFor(w, 4.1);
   w.res.input.interactPressed = true;
   w.update(0.05);
@@ -74,8 +76,8 @@ describe("from egg to first flight", () => {
     w.update(0.05);
     expect(w.res.life).toBeNull();
     expect(p.vel.y).toBeGreaterThan(0);
-    expect(p.pos.x).toBe(EGG_SPOTS.glass.anchor.x);
-    expect(p.pos.z).toBe(EGG_SPOTS.glass.anchor.z);
+    expect(p.pos.x).toBe(EGG_SPOTS.pond.anchor.x);
+    expect(p.pos.z).toBe(EGG_SPOTS.pond.anchor.z);
     w.update(0.05);
     expect(night.dawn).toBeLessThan(DAWN_SECONDS);
     expect(w.query("femalePath").length).toBe(sex === "male" ? 1 : 0);
@@ -114,6 +116,7 @@ describe("the mother's Egg Spot", () => {
     const saved = new Map<string, string>();
     vi.stubGlobal("localStorage", { setItem: saved.set.bind(saved), getItem: saved.get.bind(saved) });
     const colony = newColony();
+    if (habitat === "puddle") colony.night = 3;
     const w = inFlight(colony, FOUNDER_CARD, { rng });
     const p = playerState(w)!;
     const { anchor } = EGG_SPOTS[habitat];
@@ -163,6 +166,35 @@ describe("the mother's Egg Spot", () => {
     const returning = playerState(next)!;
     expect(returning.mosquito.landedOn).not.toBeNull();
     expect(returning.pos).toEqual(rest);
+  });
+
+  it("lets swimmers cross the pool against the filter by diving into the return flow", () => {
+    const w = hatch("pool");
+    const life = w.res.life!;
+    swimFor(w, 0.8);
+    expect(life.x).toBeGreaterThan(8);
+    w.res.input.down = true;
+    swimFor(w, 1.8);
+    const deep = life.x;
+    swimFor(w, 0.8);
+    expect(life.x).toBeLessThan(deep);
+  });
+
+  it("shelters pond hatchlings while rain, birds and tire predators threaten other broods", () => {
+    const pond = hatch("pond");
+    const rain = hatch("puddle");
+    const birds = hatch("birdbath");
+    for (const w of [pond, rain, birds]) swimFor(w, 6.1);
+    expect(pond.res.life!.health).toBe(1);
+    expect(rain.res.life!.health).toBeLessThan(1);
+    expect(birds.res.life!.health).toBe(1);
+    swimFor(birds, 2);
+    expect(birds.res.life!.health).toBeLessThan(1);
+    const tire = hatch("tire");
+    const life = tire.res.life!;
+    Object.assign(life, { x: life.predator!.x, y: life.predator!.y });
+    tire.update(0.02);
+    expect(life.health).toBeLessThan(1);
   });
 
   it("makes scarcity, competition, disturbances, predators and currents affect play", () => {

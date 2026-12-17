@@ -1,6 +1,6 @@
 # Bloodbath
 
-Start as an egg in a drinking glass. Grow underwater, emerge at dusk and fly through the Bedroom using Vision, Heat and CO2. Each new Offspring hatches where its mother laid her eggs.
+Start as an egg in a garden pond. Grow underwater, emerge at dusk and fly across one continuous neighborhood. Follow a walker, slip through an open window or find a gathering in the backyard. Each Offspring hatches where its mother laid her eggs.
 
 **Play:** https://c31io.github.io/bloodbath/
 
@@ -8,40 +8,42 @@ Start as an egg in a drinking glass. Grow underwater, emerge at dusk and fly thr
 
 **Before first flight:** click when the shell thins. As a larva, swim with `A` / `D`, dive with `S` and rise with `W`. Collect glowing food to grow through four instars and recover from injuries. Return to the surface to breathe. Avoid red predators and dive beneath disturbances. As a pupa you stop feeding and float back up when you release `S`. After emergence, press `Space` for your first flight. Days pass in seconds; the Night starts only when you take off.
 
-The drinking glass has scarce food, the plant saucer has a competing larva, the cat’s water bowl is often disturbed, the drain has strong currents and the forgotten vase is sheltered and rich in food. The **Rapid Development** Skill halves growth time and the food needed to mature, but you emerge smaller with 15% less Energy.
+The **Rapid Development** Skill halves growth time and the food needed to mature, but you emerge smaller with 15% less Energy.
 
-- **Vision is bloom and fog.** The bedroom reads as silhouettes under lamplight and moonlight.
-- **Heat is near-field.** Bodies glow warm up close; lamps and a radiator lie to you.
-- **CO₂ is far-field.** A breathing human exhales plumes that drift downwind of the fan — follow them to the sleeper.
-- **Mosquito Time** — the world slows to 40% while you fly full speed (dial in the instruments panel).
+## The first expedition
 
-Feed on the human (4 ml of blood) or the cat (1.2 ml). Lay eggs before dawn to draw a Brood. If no eggs were laid, there is no Brood. Returning adults wake on a perch instead of hatching again.
+Follow the CO2 rising from the garden walker near the pond. Brake with `S`, click to land and hold to feed. A moving Host carries you along. Staying close raises Suspicion even after you release the button. When a Swat starts, press `Space` and fly clear. Carrying more blood slows your flight, but every 0.5 ml adds an Offspring choice, up to six.
 
-Follow flowing CO2 to a Host. Heat outlines warm surfaces, including decoys. Watch the dust for the fan’s wind. You slow near surfaces unless boosting. A ring shows where clicking will land you. A closer Nectar plant or Egg Spot takes priority over a Host; both take priority over furniture.
+Fly back toward the blue humidity droplets. Descend to the ripples and click to lay eggs before dawn. The Egg Spot limits the Brood’s rarity. A puddle appears in rain and stays wet just long enough for the next Offspring to emerge. Perching under a leaf protects you from rain and wind. Resting without laying returns the adult to the colony without a Brood.
 
-During a Feeding Run, hold to feed in short bursts. Staying close raises Suspicion even after you stop feeding. When the Host moves to Swat, press `Space` and fly clear. Perch farther away to let Suspicion drop. Every 0.5 ml adds another Offspring choice up to six. Look for ripples at an Egg Spot; the prompt shows the rarity ceiling before you commit.
+Choose a male Offspring for Courtship. Sip Nectar, follow the wingbeats over the garden pond and mirror the female’s flight to earn Skill Points at the cost of one Population.
 
-Choose a male Offspring for Courtship. Sip Nectar and mirror a female’s flight to earn Skill Points at the cost of one Population.
+## Reading the neighborhood
 
-## The dynasty
+- **Vision, Heat and CO2:** silhouettes reveal the terrain, Heat outlines nearby warm surfaces and CO2 drifts downwind from Hosts. A lamp can glow without leaving a trail.
+- **Wind and humidity:** use the current on long crossings. Fly low beneath leaves for shelter and follow moisture toward water.
+- **Vibration and wingbeats:** watch for approaching danger and listen for the colony. Dragonflies skim the water, bats dive from above, and webs can block fence openings. Climb above passing cars and watch the sprinkler’s sweep.
+- **Mosquito Time:** the world moves at 40% speed while you fly at full speed.
 
-Fumigation comes at dawn on **Night 30**. Win **Freedom** by leading the colony through the open window to the lily pond. The seven chapters are a guide, not elimination dates. You can prepare early or catch up before the last Night.
+The Bedroom is optional. Enter through the open pane above the sill. A blanket, a fan, repellent and a mosquito net can complicate return visits. The cottage and porch have doors even when their windows close. A dog patrols the porch and guests gather on some Nights.
 
-| Nights | Goal |
+## A season before winter
+
+Win **Legacy** as soon as the colony meets these goals. They can overlap, and you never need to visit the Bedroom. Winter arrives after Night 30, including its final Brood choice.
+
+| Chapter | Goal |
 |---|---|
-| 1–3 · The Foundress | Feed and lay the first Brood. |
-| 4–7 · The Bloodline | Reach five Population. |
-| 8–12 · Infestation | Keep three Egg Spots occupied. The glass gets emptied after repeated use or around Night 13. |
-| 13–17 · The Reckoning | Survive a Night with repellent. Fly above the green cloud. |
-| 18–23 · Adaptation | Fly in the fan for two cumulative seconds without braking. Choose an Offspring with Storm wings and keep a carrier alive. |
-| 24–29 · The Exodus | Click near the right window pane on two different Nights to rally the colony. |
-| 30 · Freedom | With preparations complete, click by the open pane before dawn. You can still hold the second rally here. |
+| Emergence | Grow from egg to first flight. |
+| First Blood | Feed and lay eggs. |
+| Exploration | Discover three territories. |
+| Expansion | Occupy permanent Egg Spots in three outdoor territories: garden pond, backyard birdbath, swimming pool, orchard barrel or construction tire. |
+| Adaptation | Go outside and survive a Night of gusts or rain. |
+| Dispersal | Cross the street and lay in the barrel or tire. |
+| Legacy | Sustain at least five Population with the other goals complete. |
 
-Or win **Dominion** by reaching 18 Population before fumigation. Either win unlocks endless survival. A Brood of two or more in the forgotten vase hides a spare egg. If the colony is lost, **The Last Egg** can continue the family; otherwise **Dynasty Collapse** starts a new dynasty. Skills and Skill Points persist.
+A Brood with two or more choices in the garden pond or forgotten vase shelters a spare egg. **The Last Egg** can carry the family into a new season. Otherwise the loss of the colony leads to **Dynasty Collapse**. Skills and Skill Points persist. Legacy unlocks Endless Survival, without a winter deadline.
 
-Feeding twice on the human brings a blanket. Seek the exposed face. The fan starts at three Population; at eight, enter the mosquito net through the gold gap above the headboard. Watch for other mosquitoes feeding, courting and drawing Swats. The family history records their losses as well as yours.
-
-Your behavior affects the next Brood. Dodge committed Swats for stronger takeoffs, feed on the cat for better grip, or emerge from the drain to improve larval endurance. Exposure to repellent can breed resistance. Courtship improves inheritance. Storm wings resist wind but raise Suspicion faster. Carrying 2 ml can produce Deep reserves: carry 3.5 ml for up to eight choices, with slower takeoff above 2.5 ml.
+Watch other mosquitoes feed, court and draw Swats. Family history records losses, blood and inherited traits. Flight in gusts or the fan can produce Storm wings, which resist wind but raise Suspicion faster. Dodge committed Swats for stronger takeoffs, feed on the cat or dog for better grip, emerge from the drain for greater larval endurance or survive repellent exposure for resistance. Courtship improves inheritance. Carrying 2 ml can produce Deep reserves: carry up to 3.5 ml for eight choices, with slower takeoff above 2.5 ml.
 
 ## Adult controls
 
@@ -54,8 +56,8 @@ Your behavior affects the next Brood. Dodge committed Swats for stronger takeoff
 | `Shift` | Boost |
 | `Space` | Ascend / take off |
 | `C` | Descend |
-| Left mouse | Land / sip Nectar / lay eggs / rally or escape (hold on a Host to feed) |
-| `R` | Rest until dawn on furniture after 12 seconds of adult play, except during a Swat or on Night 30 |
+| Left mouse | Land / sip Nectar / lay eggs (hold on a Host to feed) |
+| `R` | Rest until dawn on a safe leaf or furniture after 12 seconds of adult flight |
 | `` ` `` | Dev instruments (sense channels, collision wireframe, time dial, inspector) |
 
 Press `Esc` to release the pointer, then enable **collision wireframe** in Dev instruments to see the inflated flight boundaries. Uncheck **vision + world** to isolate the wireframe.

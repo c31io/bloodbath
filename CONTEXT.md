@@ -33,7 +33,7 @@ _Avoid_: awareness, aggro, alert level
 ### Senses
 
 **Mosquito Sense**:
-The perception model: the world is perceived through Vision, Heat, and CO2 instead of human sight.
+The perception model: Vision, Heat, CO2, humidity, wind, vibration and wingbeats guide flight through the neighborhood.
 _Avoid_: radar, minimap, HUD
 
 **Vision**:
@@ -92,8 +92,17 @@ _Avoid_: SP, XP, coins
 A playable environment with its own Conditions.
 _Avoid_: level, map, stage
 
+**Neighborhood**:
+One continuous Scene. The colony starts in the garden pond and can spread across the street before winter.
+
+**Territory**:
+A distinct part of the Neighborhood discovered in flight. Establishing the colony requires permanent outdoor Egg Spots in different Territories.
+
+**Legacy**:
+The victory earned by establishing a self-sustaining dynasty before winter.
+
 **Bedroom**:
-The one Scene bloodbath ships: a moonlit bedroom whose sleeping human and cat are the Hosts. Its fan and its Egg Spots define the Night's terrain.
+An optional interior in the Neighborhood. Two resting Hosts, a fan and indoor Egg Spots make it an alternative to an outdoor Feeding Run.
 _Avoid_: room, house, man, sleeper
 
 **Condition**:

@@ -1,5 +1,6 @@
 import type { OffspringCard, SkillDef } from "./types.js";
-import { defenses, DOMINION, newDynasty, remember, report, type Dynasty } from "./dynasty.js";
+import { DEADLINE, defenses, legacyReady, newDynasty, recordDeath, remember, report, type Dynasty } from "./dynasty.js";
+import { season } from "./territory.js";
 
 /**
  * The colony: abstract Population, unplayed Offspring, Skills, Skill Points.
@@ -20,7 +21,7 @@ export interface Colony {
 /** The colony's first female, played on Night 1. */
 export const FOUNDER_CARD: OffspringCard = {
   id: "founder",
-  habitat: "glass",
+  habitat: "pond",
   name: "Culex the Foundress",
   sex: "female",
   rarity: "plain",
@@ -34,24 +35,42 @@ export function newColony(): Colony {
   };
 }
 
-/** A picked Offspring becomes the played mosquito: +1 Population, never rostered. */
+/** A pending Brood belongs to the current Night. Even the final choice
+ * counts before winter; only a continuing dynasty advances to another dusk. */
+export function resolveSeason(colony: Colony, chosen?: OffspringCard): void {
+  const d = colony.dynasty;
+  if (d.ending || colony.brood) return;
+  const won = !d.endless && legacyReady(colony);
+  if (!won && (d.endless || colony.night < DEADLINE)) {
+    advanceNight(colony);
+    return;
+  }
+  if (chosen) colony.roster.unshift(chosen);
+  if (won) {
+    d.ending = "legacy";
+    colony.endlessUnlocked = true;
+    report(colony, "A new generation will rise across the neighborhood next spring.");
+  } else {
+    for (const card of colony.roster) recordDeath(colony, card, "Winter");
+    endBloodline(colony);
+  }
+}
+
+/** A picked Offspring becomes the next played mosquito: +1 Population. */
 export function promoteOffspring(colony: Colony, card: OffspringCard): void {
   const d = colony.dynasty;
-  const spare = colony.brood?.find(c => c.id !== card.id);
-  if (spare && card.habitat === "vase" && !d.reserve) {
+  const pending = colony.brood;
+  const spare = pending?.find(c => c.id !== card.id);
+  if (spare && (card.habitat === "pond" || card.habitat === "vase") && !d.reserve) {
     // A concealed sister is not playable Population unless the adults are lost.
     d.reserve = { ...spare, sex: "female" };
-    report(colony, "One egg lies hidden in the forgotten vase.");
+    report(colony, card.habitat === "pond" ? "An egg is sheltered among pond reeds." : "One egg lies hidden in the forgotten vase.");
   }
   colony.brood = null;
   colony.population++;
   d.peak = Math.max(d.peak, colony.population);
   remember(colony, card);
-  if (!d.endless && colony.population >= DOMINION) {
-    d.ending = "dominion";
-    colony.endlessUnlocked = true;
-    colony.roster.unshift(card);
-  }
+  if (pending) resolveSeason(colony, card);
 }
 
 /** A mosquito who finished her Night alive rejoins the colony pool. */
@@ -99,7 +118,7 @@ export function restart(colony: Colony, endless: boolean): Colony {
     next.dynasty.family = d.family;
     next.dynasty.heritage = d.heritage;
     remember(next, d.reserve);
-    report(next, "The last egg survived in the forgotten vase.");
+    report(next, "The last egg survived. The neighborhood awakens to a new season.");
   }
   return next;
 }
@@ -128,5 +147,9 @@ export function advanceNight(colony: Colony): void {
     delete colony.dynasty.occupied.glass;
     report(colony, "The glass was emptied. Its Egg Spot is gone.");
   }
-  if (after.windowOpen) report(colony, "The window is open. Fumigation begins at dawn.");
+  if (colony.dynasty.occupied.puddle && !season(colony).puddle) {
+    delete colony.dynasty.occupied.puddle;
+    report(colony, "The roadside puddle dried up.");
+  }
+  if (!colony.dynasty.endless && colony.night === DEADLINE) report(colony, "Last Night before winter.");
 }

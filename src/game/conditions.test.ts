@@ -3,7 +3,7 @@ import { FOUNDER_CARD, newColony } from "../domain/colony.js";
 import { EGG_SPOTS } from "./bedroom.js";
 import { insideSolid } from "./collision.js";
 import type { EggSpotC } from "./components.js";
-import { conditionsFor, isSprayed, moveInBedroom, NET, SPRAY } from "./conditions.js";
+import { conditionsFor, isSprayed, moveInWorld, NET, SPRAY } from "./conditions.js";
 import { inFlight } from "./flight.fixture.js";
 import { hostOfKind, playerState, tickWorld } from "./night.js";
 
@@ -33,7 +33,7 @@ describe("Bedroom defenses", () => {
     const w = inFlight(colony, FOUNDER_CARD, { rng });
     const p = playerState(w)!;
     Object.assign(p.pos, { x: 0.6, y: 0.7, z: 0.4 });
-    moveInBedroom(w.res.conditions, p.pos, { x: 7.8, y: 0, z: 0 }, 0.1);
+    moveInWorld(w.res.conditions, p.pos, { x: 7.8, y: 0, z: 0 }, 0.1);
     expect(p.pos.x).toBeLessThan(NET.gap.x);
     w.res.input.interactPressed = true;
     tickWorld(w, 1 / 60);
@@ -44,7 +44,7 @@ describe("Bedroom defenses", () => {
     tickWorld(w, 1 / 60);
     expect(p.mosquito.landedOn).toBeNull();
     Object.assign(p.pos, NET.gap, { x: 0.6 });
-    moveInBedroom(w.res.conditions, p.pos, { x: 7.8, y: 0, z: 0 }, 0.1);
+    moveInWorld(w.res.conditions, p.pos, { x: 7.8, y: 0, z: 0 }, 0.1);
     expect(p.pos.x).toBeCloseTo(1.38);
     w.res.input.interactPressed = true;
     tickWorld(w, 1 / 60);
@@ -67,7 +67,7 @@ describe("Bedroom defenses", () => {
     for (const { anchor } of Object.values(EGG_SPOTS)) {
       const p = { ...anchor, y: anchor.y + 0.12 };
       expect(isSprayed(p)).toBe(false);
-      moveInBedroom(defended, p, { x: 0, y: 1, z: 0 }, 0.5);
+      moveInWorld(defended, p, { x: 0, y: 1, z: 0 }, 0.5);
       expect(p.y).toBeCloseTo(anchor.y + 0.62);
     }
   });

@@ -21,7 +21,9 @@ export const TRAITS: Record<TraitId, Trait> = {
   tough: { id: "tough", name: "Tough wings", description: "Wind pushes you 30% less" },
 };
 
-export type HabitatId = "glass" | "saucer" | "bowl" | "drain" | "vase";
+export type HabitatId =
+  | "pond" | "barrel" | "birdbath" | "pool" | "tire" | "puddle"
+  | "glass" | "saucer" | "bowl" | "drain" | "vase";
 
 export interface Rest {
   x: number;

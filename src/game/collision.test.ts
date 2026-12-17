@@ -14,11 +14,12 @@ function input(overrides: Partial<NightInput> = {}): NightInput {
 }
 
 describe("solid furniture", () => {
-  it.each(Object.entries(EGG_SPOTS))("leaves a clear launch and approach above the %s", (_, { anchor, model }) => {
+  it.each(Object.entries(EGG_SPOTS))("leaves a clear launch and approach above the %s", (_, spot) => {
+    const { anchor } = spot;
     const eye = { ...anchor, y: anchor.y + 0.12 };
     expect(insideSolid(eye)).toBe(false);
     expect(sweep(eye, { x: 0, y: 0.5, z: 0 })).toBeNull();
-    expect(sweep(eye, { x: 0, y: -0.14, z: 0 }, COLLIDERS.get(model)!)).not.toBeNull();
+    if ("model" in spot) expect(sweep(eye, { x: 0, y: -0.14, z: 0 }, COLLIDERS.get(spot.model)!)).not.toBeNull();
   });
 
   it("inflates the sill once and stops a fast descent even when both endpoints are clear", () => {

@@ -33,6 +33,8 @@ const hud = new Hud(buildHud(hudRoot));
 let tutorial: Tutorial;
 
 let colony: Colony = loadColony() ?? newColony();
+// Keep the same forecast across reloads, even before the first emergence.
+saveColony(colony);
 let character: OffspringCard | null = null;
 let seenSips = 0;
 let world: NightWorld | null = null;
@@ -62,6 +64,7 @@ const menuActions = {
   onReset: () => {
     clearSave();
     colony = newColony();
+    saveColony(colony);
     showMenu(colony, menuActions);
   },
 };
@@ -86,11 +89,12 @@ function onBuySkill(id: SkillId): void {
 }
 
 function chooseOffspring(brood: OffspringCard[]): void {
-  showBrood(brood, colony.night - 1, (offspring) => {
+  showBrood(brood, colony.night, (offspring) => {
     promoteOffspring(colony, offspring);
     if (colony.dynasty.ending) {
       saveColony(colony);
-      audio.chime();
+      if (colony.dynasty.ending === "legacy") audio.chime();
+      else audio.swat();
       ending();
     } else {
       saveColony(colony, offspring);
@@ -121,14 +125,14 @@ function endNight(): void {
   audio.sync(null);
   const name = character.name;
   if (colony.dynasty.ending) {
-    if (result.kind === "escaped") audio.chime();
+    if (colony.dynasty.ending === "legacy") audio.chime();
     else audio.swat();
     ending();
   } else if (result.kind === "survived") {
     audio.chime();
     chooseOffspring(result.brood);
   } else {
-    if (result.kind === "swatted" || result.kind === "starved") audio.swat();
+    if (result.kind === "swatted" || result.kind === "starved" || result.kind === "lostOutside") audio.swat();
     if (result.kind === "mated") audio.chime();
     showNightEnd(result, colony, name, () => {
       hideOverlay();

@@ -5,9 +5,11 @@ import type { HabitatId } from "../domain/types.js";
 import { makePlume, type EggSpotC, type Fan, type Pos } from "./components.js";
 import { BEDROOM, EGG_SPOTS, SILL } from "./bedroom.js";
 import { COLLIDERS, SILL_COLLIDER } from "./collision.js";
+import { LEAVES, NECTAR } from "./block.js";
+import { leafHulls } from "./conditions.js";
 
-/** Spawn every static Bedroom entity. Hosts own their body surfaces. */
-export function buildBedroom<R>(world: World<R>): void {
+/** Static entities share the exact anchors and hulls used by flight. */
+export function buildNeighborhood<R>(world: World<R>): void {
   const spawn = (pos: Pos, comps: Array<[string, object]>): void => {
     const id = world.entity();
     world.add(id, "pos", { ...pos });
@@ -36,6 +38,10 @@ export function buildBedroom<R>(world: World<R>): void {
   }
   spawn(BEDROOM.pottedPlant.anchor, [["plant", { sips: 0 }]]);
   spawn(BEDROOM.windowsillPlant.anchor, [["plant", { sips: 0 }]]);
+  for (const anchor of NECTAR) spawn(anchor, [["plant", { sips: 0 }]]);
+  for (const [i, leaf] of LEAVES.entries()) {
+    spawn(leaf.center, [["collider", { hulls: [leafHulls[i]!] }], ["leaf", {}]]);
+  }
 
   for (const { anchor, model } of Object.values(BEDROOM)) {
     if (!model || model === BEDROOM.sleeper.model || model === BEDROOM.cat.model) continue;

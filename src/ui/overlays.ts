@@ -1,6 +1,7 @@
 import { SKILL_CATALOG, type SkillId } from "../domain/skills.js";
 import type { OffspringCard } from "../domain/types.js";
-import { DEADLINE, DOMINION } from "../domain/dynasty.js";
+import { DEADLINE, LEGACY_POPULATION } from "../domain/dynasty.js";
+import { TERRITORIES, territoryAt, territoryOf } from "../domain/territory.js";
 import type { Colony } from "../domain/colony.js";
 import type { NightResult } from "../game/flow.js";
 import { HABITATS } from "../game/life.js";
@@ -40,38 +41,55 @@ function button(label: string, onClick: () => void, cls = ""): HTMLButtonElement
 
 export function showMenu(colony: Colony, actions: MenuActions): void {
   const panel = showPanel(`
-    <h1>BLOODBATH</h1>
     <p class="sub">${colony.dynasty.endless ? "Endless Survival" : "A mosquito dynasty"}</p>
-    ${stats(colony)}${routes(colony)}${briefing(colony)}
+    <h1>BLOODBATH</h1>
+    ${routes(colony)}${stats(colony)}${briefing(colony)}
   `, "menu");
-  const begin = colony.brood ? "Choose an Offspring" : colony.roster[0]?.rest ? "Return to the Bedroom" : "Begin as an egg";
-  panel.append(button(begin, actions.onBegin, "primary"), journal(colony));
+  const returning = colony.roster[0]?.rest;
+  const begin = colony.brood ? "Choose an Offspring" : returning ? `Return · ${TERRITORIES[territoryAt(returning)]}` : "Begin as an egg";
   const options = document.createElement("div");
   options.className = "menu-actions";
-  options.append(button("Skills", actions.onSkills), button("How to play", actions.onHow));
-  panel.append(options);
+  options.append(button("How to play", actions.onHow), button("Skills", actions.onSkills));
+  panel.append(button(begin, actions.onBegin, "primary"), options, journal(colony));
   if (colony.endlessUnlocked && !colony.dynasty.endless) {
     panel.append(button("Start Endless Survival · new bloodline", actions.onEndless));
   }
-  panel.append(button("Forget this bloodline", actions.onReset, "danger"));
+  if (colony.dynasty.family.length || colony.skills.size || colony.sp || colony.endlessUnlocked || colony.generation > 1) {
+    const forget = button("Forget this bloodline", () => {
+      const confirm = button("Erase all progress & skills", actions.onReset, "danger");
+      forget.replaceWith(confirm);
+      confirm.focus();
+    }, "danger");
+    panel.append(forget);
+  }
 }
 
 export function showHow(onClose: () => void): void {
   const panel = showPanel(`
     <h2>How to play</h2>
-    <p><b>Win the Bedroom.</b> Reach ${DOMINION} Population for Dominion, or escape on Night ${DEADLINE} for Freedom. Check Chapters for your progress. In Endless Survival, keep the bloodline alive as long as you can.</p>
-    <p><b>Egg & larva.</b> Click when the shell thins. Swim with <b>A / D</b>, dive with <b>S</b> for glowing food and rise with <b>W</b> for air. Avoid red predators. Eating helps you heal and molt.</p>
-    <p><b>Pupa.</b> Float for air, dive when the surface stirs, then rise to emerge. Press <b>Space</b> when your wings are ready. Rapid Development leaves a smaller adult with 15% less Energy.</p>
-    <p><b>Flight.</b> Steer with the mouse. <b>W</b> flies forward, <b>A / D</b> strafe, <b>S</b> brakes. <b>Space</b> rises or takes off; <b>C</b> descends. Hold <b>Shift</b> to boost.</p>
-    <p><b>Feeding Run · ♀</b> Follow CO₂ to a Host. Heat also outlines decoys. Click to land, hold the mouse button to feed. Watch Suspicion. Press <b>Space</b> at the first sign of a Swat and fly clear.</p>
-    <p><b>Brood.</b> Each extra 0.5 ml adds a choice, up to six. Deep reserves allows eight but slows takeoff above 2.5 ml. Follow ripples and click to lay before dawn. The water limits rarity and shapes the next larva’s life. Choose one Offspring to grow the colony.</p>
-    <p><b>Courtship · ♂</b> Click to sip Nectar, find the glowing female and mirror her flight. Success earns Skill Points and costs his life.</p>
-    <p><b>Rest.</b> Click to perch on furniture away from Hosts to lower Suspicion. After the first 12 seconds of the Night, press <b>R</b> while perched to end it without a Brood. You can’t skip an incoming Swat or the final Night.</p>
-    <p><b>Countermeasures.</b> Stay low to avoid the fan or fly high through its current to develop stronger wings. Pass through the gold-edged gap over the headboard to reach the exposed face. Fly above or around green mist.</p>
-    <p><b>Freedom.</b> Reach five Population, keep three Egg Spots occupied, survive a Night with repellent and keep a winged mosquito alive. Click by the right window pane on two different Nights from Night 24 to rally, then click there to escape on Night ${DEADLINE}.</p>
-    <p><b>Tools.</b> Press <b>\`</b> for developer instruments.</p>
+    <p>One egg waits beneath the lily pads. Raise a colony of <b>${LEGACY_POPULATION}</b> and complete all seven Chapters by Night <b>${DEADLINE}</b> for Legacy. You never have to enter a house.</p>
+    <h3>From egg to open air</h3>
+    <p><b>Hatch.</b> Click when the shell thins. Swim with <kbd>A / D</kbd>, dive with <kbd>S</kbd> for glowing food and rise with <kbd>W</kbd> for air. Dodge red predators. As a pupa, dive when the surface stirs. Return for air, then press <kbd>Space</kbd> when your wings are ready.</p>
+    <p><b>Fly.</b> Steer with the mouse. <kbd>W</kbd> flies forward, <kbd>A / D</kbd> strafe and <kbd>S</kbd> brakes. <kbd>Space</kbd> rises or takes off; <kbd>C</kbd> descends. Hold <kbd>Shift</kbd> to boost. Press <kbd>Esc</kbd> to pause, click to resume.</p>
+    <p><b>First meal · ♀</b> Rise out of reach of the dragonflies. Follow a walker along the garden fence. Click near warm skin to land. Hold to feed, then release to slow Suspicion. Hit <kbd>Space</kbd> and fly clear before the Swat lands.</p>
+    <p><b>Lay.</b> Follow blue dew to the pond or backyard birdbath. Click near the ripples before dawn to end the Night. Even a small sip gives one Offspring; each additional 0.5 ml earns another choice. Choose one to play and grow your Population.</p>
+    <h3>Read the neighborhood</h3>
+    <dl class="senses">
+      <dt>CO₂</dt><dd>Trace drifting mint wisps against the breeze to find a Host.</dd>
+      <dt>Heat</dt><dd>Look for warm orange outlines nearby. A lamp glows but doesn’t breathe.</dd>
+      <dt>Humidity</dt><dd>Blue beads rise from water. A rain puddle is temporary; a barrel can sustain a colony.</dd>
+      <dt>Wind</dt><dd>Watch the drift of airborne motes. Ride a tailwind or brake against a gust.</dd>
+      <dt>Vibration</dt><dd>Amber ripples signal danger. Change height or veer away.</dd>
+      <dt>Wingbeat</dt><dd>Violet rings lead males to a mate near the pond. Mirror her until she glows mint. Courtship earns Skill Points but costs his life.</dd>
+    </dl>
+    <h3>Return before dawn</h3>
+    <p><b>Outside.</b> Keep near head height to clear webs, cars and sprinkler spray. Bats hunt higher up. Rain saps Energy and pushes you down. Shelter under leaves, or click at flowers for Nectar.</p>
+    <p><b>Inside.</b> Fly through the open pane of the Bedroom or a neighbor’s front door. Stay below the fan, above green repellent and pass through the gold gap in the bed net. Follow the sleeper’s breath to the exposed face.</p>
+    <p><b>Rest.</b> Click to perch on a leaf or furniture. Once 12 seconds have passed, press <kbd>R</kbd> to end the Night alive without a Brood. Wait for danger warnings and Swats to clear first.</p>
+    <p><b>Legacy.</b> Visit three territories, survive a stormy Night outdoors and lay at permanent Egg Spots in three outdoor territories. Include the orchard barrel or discarded tire across the street. A Brood of two or more in the pond or forgotten vase shelters a spare egg.</p>
+    <p><b>Tools.</b> Press <kbd>\`</kbd> for developer instruments.</p>
   `, "instructions");
-  panel.append(button("Back", onClose));
+  panel.prepend(button("Back", onClose));
 }
 
 export function showSkills(colony: Colony, onBuy: (id: SkillId) => void, onClose: () => void): void {
@@ -93,13 +111,14 @@ export function showBrood(brood: OffspringCard[], nightNumber: number, onPick: (
   const first = brood[0]!;
   const mother = colony.dynasty.family.find(member => member.id === first.motherId);
   const spot = HABITATS[first.habitat];
-  const spare = first.habitat === "vase" && brood.length >= 2;
+  const spare = !colony.dynasty.reserve && (first.habitat === "pond" || first.habitat === "vase") && brood.length >= 2;
+  const final = !colony.dynasty.endless && nightNumber === DEADLINE;
   const panel = showPanel(`
     <h2>The Brood</h2>
-    <p class="stats">Choose one Offspring for Night ${nightNumber + 1} · +1 Population</p>
+    <p class="stats">${final ? "Final Brood · Choose one Offspring before winter" : `Night ${nightNumber} · Choose one Offspring`} · +1 Population</p>
     <p>${mother ? `Mother: <b>${text(mother.name)}</b> · ` : ""}${spot.name} · ${spot.description}</p>
     <p>♀ Feed and lay eggs · ♂ Court for Skill Points at the cost of one life</p>
-    ${spare ? `<p class="bulletin">A spare egg will stay hidden in the vase.</p>` : ""}
+    ${spare ? `<p class="bulletin">A spare egg will stay hidden ${first.habitat === "pond" ? "among the pond reeds" : "in the vase"}.</p>` : ""}
     ${briefing(colony)}
   `, "brood");
   panel.append(journal(colony));
@@ -125,10 +144,12 @@ export function showNightEnd(result: NightResult, colony: Colony, characterName:
   let title: string;
   let body: string;
   switch (result.kind) {
-    case "survived":
-      title = "Dawn breaks";
-      body = `${name} leaves a Brood in the ${HABITATS[result.brood[0]!.habitat].name.toLowerCase()}.`;
+    case "survived": {
+      const habitat = result.brood[0]!.habitat;
+      title = `Dawn · ${TERRITORIES[territoryOf(habitat)]}`;
+      body = `${name} leaves a Brood in the ${HABITATS[habitat].name.toLowerCase()}.`;
       break;
+    }
     case "swatted":
       title = "Swatted.";
       body = `${name} fell to a Host. Take off with Space as soon as the Host moves to strike.`;
@@ -149,9 +170,9 @@ export function showNightEnd(result: NightResult, colony: Colony, characterName:
       title = "Back at the perch";
       body = `${name} lives to fly again. No Brood this Night.`;
       break;
-    case "escaped":
-      title = "Beyond the window";
-      body = `${name} led the swarm outside.`;
+    case "lostOutside":
+      title = "Lost in the open";
+      body = `${name} · ${text(result.cause)} Watch for amber vibrations. Fly above the traffic and below the bats.`;
       break;
   }
   const panel = showPanel(`<h2>${title}</h2><p>${body}</p>${stats(colony)}${briefing(colony)}`);
@@ -160,13 +181,14 @@ export function showNightEnd(result: NightResult, colony: Colony, characterName:
 
 export function showEnding(colony: Colony, onRestart: () => void, onEndless: () => void): void {
   const { ending, reserve, endless, news } = colony.dynasty;
-  const won = ending === "freedom" || ending === "dominion";
-  const deadline = !endless && colony.night >= DEADLINE && colony.population > 0;
+  const won = ending === "legacy";
+  const winter = !endless && colony.night >= DEADLINE;
+  const far = colony.dynasty.occupied.barrel ? "the orchard’s rain barrel" : "a tire left at the construction site";
+  const refuge = reserve?.habitat === "pond" ? "in the reeds at the garden pond" : "inside the forgotten vase";
   const story = {
-    freedom: ["Freedom", "The swarm clears the window before fumigation. In a pool of rainwater beyond the Bedroom, your colony lays its first eggs under open sky."],
-    dominion: ["Dominion", `At ${DOMINION} strong, the swarm has driven the Hosts from their bed. They leave the Bedroom behind. It belongs to your dynasty now.`],
-    lastEgg: ["The Last Egg", `The swarm is gone. Deep in the forgotten vase, ${reserve ? text(reserve.name) : "a single egg"} survives to carry the bloodline on.`],
-    collapse: ["Dynasty Collapse", deadline ? "The window closes. Fumigation claims the Bedroom before the colony can escape." : "The last of the bloodline has fallen. No egg waits in the vase."],
+    legacy: ["Legacy", `Across the street, a clutch of eggs clings to the waterline of ${far}. When winter silences the gardens, your bloodline will wait there. The first warm rain of spring will wake a whole neighborhood.`],
+    lastEgg: ["The Last Egg", `${winter ? "Frost stills the gardens." : "The last adult has fallen."} Sheltered ${refuge}, ${reserve ? text(reserve.name) : "one egg"} survives to carry the family into a new season.`],
+    collapse: ["Dynasty Collapse", winter ? "Ice closes over the standing water. The colony never took hold across the neighborhood, and no sheltered egg will hatch in spring." : "The last wingbeat fades. Next season, leave a spare egg by laying a Brood of two or more in the garden pond or forgotten vase."],
   } as const;
   const [title, body] = story[ending!];
   const panel = showPanel(`

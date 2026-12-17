@@ -1,4 +1,5 @@
-import type { Life, Swimmer } from "./life.js";
+import { territoryOf } from "../domain/territory.js";
+import { poolCurrent, type Life, type Swimmer } from "./life.js";
 
 type Brush = CanvasRenderingContext2D;
 type Ink = string | CanvasGradient;
@@ -63,6 +64,12 @@ function light(c: Brush, x: number, y: number, radius: number, color: string) {
 // Paint the large, still layers once per Egg Spot. The far wall is outside the
 // playable plane: 80 units of breathing room either side, 150 top and bottom.
 const palette = {
+  pond: ["#3faaa1", "#16435b", "#b2ffec"],
+  barrel: ["#967c56", "#3c3045", "#ffdb91"],
+  birdbath: ["#859ad0", "#38366c", "#ffe0da"],
+  pool: ["#32bde4", "#155193", "#d1ffff"],
+  tire: ["#637e76", "#1b3749", "#eafdab"],
+  puddle: ["#8e81b2", "#293d68", "#ffceba"],
   glass: ["#397da1", "#153958", "#a0edff"],
   saucer: ["#418c78", "#123842", "#edffae"],
   bowl: ["#5775b0", "#243865", "#c1e8ff"],
@@ -70,12 +77,69 @@ const palette = {
   vase: ["#8265a8", "#3b2b54", "#ffd1ef"],
 } as const;
 
+// Distant rooflines and the last warm strip of sky above the garden.
+function dusk(c: Brush) {
+  c.fillStyle = wash(c, 0, surface, "#363772", "#ac7195", "#ffb479");
+  c.fillRect(0, 0, 1600, surface);
+  light(c, 933, 89, 205, "#ffd6a98a");
+  oval(c, 933, 89, 35, 35, "#fff4d5");
+  for (let i = 0; i < 45; i++) oval(c, i * 617 % 1600, i * 193 % 82, 1.5, 1.5, "#fff6dd96");
+  path(c, "M0 136L188 61L369 126L506 86L636 127L676 114L776 136L1001 136L1162 75L1256 111L1398 46L1600 121V150H0Z", "#483c67");
+  c.fillStyle = "#ffcd85";
+  for (let i = 0; i < 15; i++) c.fillRect(i * 397 % 1600, 136 + i % 4, 7, 8);
+  for (let i = 0; i < 47; i++) {
+    const r = 20 + i * 109 % 62;
+    oval(c, i * 283 % 1600, 154, r, r * (0.38 + 0.62 * Math.abs(i * 283 % 1600 - 800) / 800), "#202545");
+  }
+}
+
+function lilies(c: Brush) {
+  for (let i = 0; i < 24; i++) {
+    c.save();
+    c.translate(i * 389 % 1600, 831);
+    c.scale(i % 2 ? -1 : 1, 0.17 + (i * 23 % 49) / 100);
+    path(c, "M0 0Q-123 -129 -35 -293Q19 -392 -34 -525Q55 -417 -8 -272Q-54 -146 52 0Z", "#0b223f8c");
+    path(c, "M-33 -525Q28 -428 -24 -293Q-100 -128 25 0", null, "#47968a4d", 4);
+    c.restore();
+  }
+  for (let i = 0; i < 6; i++) {
+    c.save();
+    c.translate(i % 2 ? 1595 - i * 99 : i * 110, surface - 3);
+    c.scale(i % 2 ? -1 : 1, 1);
+    path(c, "M4 3C-63 144 82 371 -34 690M1 88Q-72 115 -94 187M32 301Q118 339 91 432", null, "#153c47b5", 10);
+    path(c, "M11 8C-56 143 89 376 -27 690", null, "#72e3b453", 3);
+    oval(c, 0, 0, 152, 14, "#183654", "#9be5a4", 3);
+    path(c, "M-153 -5C-66 -35 103 -19 152 -4Q77 8 50 -1L6 -6L26 2Q-87 10 -153 -5Z", "#65aa7f");
+    if (i === 2 || i === 5) {
+      light(c, 0, -29, 110, "#ffa6c949");
+      for (let j = -3; j <= 3; j++) {
+        c.save();
+        c.rotate(0.4 * j);
+        path(c, "M0 0Q-23 -25 0 -68Q26 -20 0 0Z", wash(c, -68, 0, "#fff5eb", "#ffb3c3", "#c06292"), "#ffe3e1", 1.5);
+        c.restore();
+      }
+      oval(c, 0, -8, 17, 7, "#ffdb89");
+    }
+    c.restore();
+  }
+  for (let i = 0; i < 18; i++) {
+    c.save();
+    c.translate(i % 2 ? 1600 - i * 13 : i * 12, surface);
+    c.rotate(sin(i * 15) * 0.36);
+    path(c, "M-5 0L0 -155L6 0Z", "#172840");
+    if (i % 3 === 0) oval(c, 0, -107, 10, 37, "#241f39", "#79526a", 2);
+    c.restore();
+  }
+}
+
 function backdrop(c: Brush, habitat: Life["habitat"]) {
   const [shallow, deep, gleam] = palette[habitat];
   c.fillStyle = wash(c, surface, 845, shallow, deep, "#080d21");
   c.fillRect(0, surface, 1600, 750);
-  c.fillStyle = wash(c, 0, surface, "#08071a", "#191931", shallow);
-  c.fillRect(0, 0, 1600, surface);
+  if (territoryOf(habitat) === "bedroom") {
+    c.fillStyle = wash(c, 0, surface, "#08071a", "#191931", shallow);
+    c.fillRect(0, 0, 1600, surface);
+  } else dusk(c);
   light(c, 677, 144, 540, gleam + "49");
 
   // Refracted shafts fan out under the meniscus. A few paired, narrow shafts
@@ -100,6 +164,72 @@ function backdrop(c: Brush, habitat: Life["habitat"]) {
   }
 
   switch (habitat) {
+    case "pond":
+      lilies(c);
+      break;
+    case "barrel":
+      for (let i = 0; i < 12; i++) {
+        c.save();
+        c.translate(i * 140, surface);
+        path(c, "M0 0Q-29 263 0 705M6 136Q21 242 8 366M135 198Q108 473 132 607", null, "#46273e52", 8);
+        oval(c, 60, 165 + i * 71 % 365, 17, 63, null, "#f7b97a21", 5);
+        c.restore();
+      }
+      path(c, "M0 613Q800 744 1600 613", null, "#34294164", 58);
+      path(c, "M0 583Q800 714 1600 583", null, "#f5cf924c", 5);
+      break;
+    case "birdbath":
+      path(c, "M0 306Q52 695 270 753Q800 832 1330 753Q1548 695 1600 306V900H0Z", "#463e65", "#d6cbcb", 14);
+      for (let i = 0; i < 3; i++) {
+        c.save();
+        c.translate(i * 611 + 186, i === 1 ? 741 : 661);
+        c.rotate(i * 0.64 - 0.5);
+        path(c, "M-86 5Q-91 -49 88 -26Q38 33 -21 23L-31 16L-32 23Q-67 25 -86 5Z", "#fbe3fc49");
+        path(c, "M-118 23Q-30 -18 68 -20M-45 -4L-25 -26M-17 -11L19 12M-77 6L-54 17", null, "#e6e3ff73", 3);
+        c.restore();
+      }
+      break;
+    case "pool":
+      for (let i = 0; i < 12; i++) {
+        for (let j = 0; j < 5; j++) {
+          c.strokeStyle = "#c7ffff29";
+          c.lineWidth = 4;
+          c.strokeRect(i * 150, surface + j * 150, 150, 150);
+          if (j === 0 && i % 2) {
+            c.fillStyle = "#12298140";
+            c.fillRect(i * 150, surface, 150, 150);
+          }
+        }
+      }
+      path(c, "M65 106V574Q65 656 126 656M251 106V574Q251 656 312 656M65 233H251M65 352H251M65 471H251", null, "#dafffe52", 20);
+      break;
+    case "tire":
+      oval(c, 800, 357, 836, 453, null, "#1c2037", 129);
+      for (let i = 0; i < 34; i++) {
+        const a = TAU * i / 34;
+        c.save();
+        c.translate(800 + 836 * cos(a), 357 + 453 * sin(a));
+        c.rotate(Math.atan2(836 * sin(a), 453 * cos(a)));
+        path(c, "M-57 -17L0 29L57 -17", null, "#8795ab52", 14);
+        c.restore();
+      }
+      break;
+    case "puddle":
+      path(c, "M0 450L99 695L390 780L773 739L1126 769L1501 711L1600 450V900H0Z", "#38354e", "#aca1a9", 5);
+      for (let i = 0; i < 28; i++) {
+        c.save();
+        c.translate(i * 617 % 1600, 756 - i * 67 % 132);
+        c.rotate(0.46 * sin(i));
+        path(c, "M0 0L-62 -10L-42 -31L22 -33L58 -9Z", "#191f3c6b", "#ffd9ac35", 3);
+        c.restore();
+      }
+      for (let i = 1; i < 57; i++) {
+        c.save();
+        c.translate(i * 593 % 1600, i * 47 % 119);
+        path(c, "M0 0L-11 24", null, "#efe4ff80", 2);
+        c.restore();
+      }
+      break;
     case "glass":
       path(c, "M0 136L94 150L135 721L237 785L56 745Z M1455 150L1532 137L1507 717L1372 792L1449 674Z", "#bfefff1c");
       path(c, "M42 144Q52 667 103 735C183 816 1410 836 1508 735Q1560 676 1579 132", null, "#c6f4ff51", 12);
@@ -168,7 +298,7 @@ function backdrop(c: Brush, habitat: Life["habitat"]) {
   c.fillRect(0, 0, 1600, 900);
 }
 
-function motes(c: Brush, t: number, current: number) {
+function motes(c: Brush, t: number, life: Life) {
   for (let i = 0; i < 136; i++) {
     const z = 1 + i % 4;
     const x = (i * 491 + 1660 + (3 * t * z + 12 * sin(t + i)) % 1640) % 1640 - 20;
@@ -181,10 +311,12 @@ function motes(c: Brush, t: number, current: number) {
     }
   }
   // Short, tapered streaks point down-current even while it changes strength.
-  if (Math.abs(current) < 0.05) return;
+  const pool = life.habitat === "pool";
+  if (!pool && Math.abs(life.current) < 0.05) return;
   for (let i = 0; i < 24; i++) {
-    const x = ((i * 413 + Math.sign(current) * t * 157) % 1800 + 1800) % 1800 - 100;
     const y = 186 + i * 223 % 554 + 8 * sin(i + t);
+    const current = pool ? poolCurrent((y - surface) / 75) : life.current;
+    const x = ((i * 413 + Math.sign(current) * t * 157) % 1800 + 1800) % 1800 - 100;
     c.save();
     c.translate(x, y);
     c.scale(current, 1);
@@ -479,13 +611,13 @@ export class AquaticView {
     c.drawImage(this.scenery, 0, 0, 1600, 900 * line / surface);
     c.save();
     c.translate(0, line - surface);
-    motes(c, t, life.current);
+    motes(c, t, life);
     c.restore();
     waterline(c, line, t, life.warning, palette[life.habitat][2]);
 
     c.save();
     if (life.phase === "egg") {
-      c.globalAlpha = 0.96 - 0.45 * ease(0, 1, life.progress);
+      c.globalAlpha = 0.56 - 0.32 * ease(0, 1, life.progress);
       c.fillStyle = "#030414";
       c.fillRect(0, 0, 1600, 900);
       c.globalAlpha = 1;
@@ -507,7 +639,7 @@ export class AquaticView {
         c.restore();
       }
       // Dissolve the whole water pass together, so overlapping transparent
-      // details don't linger when the real Bedroom comes into focus.
+      // details don't linger when the 3D world comes into focus.
       if (p > 0.53) {
         c.globalCompositeOperation = "destination-out";
         c.globalAlpha = 0.95 * ease(0.53, 0.97, p);

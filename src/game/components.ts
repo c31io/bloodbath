@@ -105,6 +105,8 @@ export const COMPONENT_NAMES = [
   "vel",
   "mosquito",
   "host",
+  "roamer",
+  "leaf",
   "collider",
   "hot",
   "eggSpot",

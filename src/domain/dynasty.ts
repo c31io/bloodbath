@@ -1,15 +1,16 @@
 import type { Colony } from "./colony.js";
+import { season, settled, type Territory } from "./territory.js";
 import type { HabitatId, OffspringCard, Sex, TraitId } from "./types.js";
 
-export const DOMINION = 18;
+export const LEGACY_POPULATION = 5;
 export const DEADLINE = 30;
-export type Ending = "freedom" | "dominion" | "lastEgg" | "collapse";
+export type Ending = "legacy" | "lastEgg" | "collapse";
 export type Mutation = "wings" | "reflex" | "fur" | "gills" | "resistance" | "kinship" | "reservoir";
 
 export const MUTATIONS = {
-  wings: { name: "Storm wings", source: "Fly in the fan · seconds", description: "Lead the escape and resist wind, but make 25% more noise" },
+  wings: { name: "Storm wings", source: "Fly in gusts or the fan · seconds", description: "Resist wind, but make 25% more noise" },
   reflex: { name: "Quick reflexes", source: "Dodge committed Swats", description: "Stronger takeoff and a longer escape window" },
-  fur: { name: "Fur combs", source: "Feed on the cat · ml", description: "Grip the cat from farther away and raise less Suspicion" },
+  fur: { name: "Fur combs", source: "Feed on a dog or cat · ml", description: "Grip fur from farther away and raise less Suspicion" },
   gills: { name: "Deep breath", source: "Emerge from the drain", description: "Larvae hold their breath twice as long and resist currents" },
   resistance: { name: "Resistant cuticle", source: "Fly through repellent · seconds", description: "Lose 75% less Energy to repellent" },
   kinship: { name: "Strong lineage", source: "Complete Courtship", description: "Pass traits and mutations on more reliably" },
@@ -49,8 +50,11 @@ export interface Dynasty {
   courtships: number;
   heritage: Record<Mutation, number>;
   sprayDeployed: boolean;
-  escapedSpray: boolean;
-  rallies: number;
+  seed: number;
+  explored: Territory[];
+  emerged: boolean;
+  adapted: boolean;
+  dispersed: boolean;
   reserve: OffspringCard | null;
   family: Ancestor[];
   news: string[];
@@ -59,7 +63,8 @@ export interface Dynasty {
 export function newDynasty(endless = false): Dynasty {
   return {
     endless, ending: null, occupied: {}, glassUses: 0, humanFeeds: 0,
-    peak: 1, blood: 0, feedingRuns: 0, courtships: 0, sprayDeployed: false, escapedSpray: false, rallies: 0,
+    peak: 1, blood: 0, feedingRuns: 0, courtships: 0, sprayDeployed: false,
+    seed: crypto.getRandomValues(new Uint32Array(1))[0]!, explored: [], emerged: false, adapted: false, dispersed: false,
     heritage: { wings: 0, reflex: 0, fur: 0, gills: 0, resistance: 0, kinship: 0, reservoir: 0 },
     reserve: null, family: [], news: [],
   };
@@ -129,27 +134,25 @@ export function occupiedCount(colony: Colony): number {
   return Object.keys(colony.dynasty.occupied).length;
 }
 
-function hasPilot(d: Dynasty): boolean {
-  return d.family.some(a => !a.death && a.mutations.includes("wings"));
-}
-
-export function flightReady(colony: Colony): boolean {
+/** Chapters are milestones, not timed gates. A short, successful season can
+ * finish entirely outside, well before the first frost. */
+export function legacyReady(colony: Colony): boolean {
   const d = colony.dynasty;
-  return d.peak >= 5 && occupiedCount(colony) >= 3 && d.escapedSpray && d.rallies >= 2 && hasPilot(d);
+  return d.emerged && d.feedingRuns > 0 && d.explored.length >= 3 && settled(colony) >= 3 &&
+    d.adapted && d.dispersed && colony.population >= LEGACY_POPULATION;
 }
 
 export function milestones(colony: Colony) {
   const d = colony.dynasty;
-  const count = occupiedCount(colony);
-  const pilot = hasPilot(d);
+  const count = settled(colony);
   return [
-    { chapter: "The Foundress", range: "1–3", goal: "Feed and lay your first Brood", progress: `${d.feedingRuns} Feeding Runs`, complete: d.feedingRuns > 0 },
-    { chapter: "The Bloodline", range: "4–7", goal: "Reach five Population", progress: `Peak ${d.peak} / 5`, complete: d.peak >= 5 },
-    { chapter: "Infestation", range: "8–12", goal: "Establish three Egg Spots", progress: `${count} / 3 occupied`, complete: count >= 3 },
-    { chapter: "The Reckoning", range: "13–17", goal: "Survive a Night with repellent", progress: d.escapedSpray ? "Survived" : "Avoid the cloud", complete: d.escapedSpray },
-    { chapter: "Adaptation", range: "18–23", goal: d.heritage.wings >= THRESHOLDS.wings ? "Choose Storm wings from a Brood" : "Fly through the fan, then choose Storm wings", progress: pilot ? "Pilot ready" : `${d.heritage.wings.toFixed(1)} / 2 s in wind`, complete: pilot },
-    { chapter: "The Exodus", range: "24–29", goal: "Rally at the right window pane on two Nights", progress: `${d.rallies} / 2 rallies`, complete: d.rallies >= 2 },
-    { chapter: "Freedom", range: "30", goal: "Fly to the open window before fumigation", progress: flightReady(colony) ? "Ready to leave" : "Finish preparations", complete: d.ending === "freedom" },
+    { chapter: "Emergence", range: "01", goal: "Grow from egg to first flight", progress: d.emerged ? "Airborne" : "Still in water", complete: d.emerged },
+    { chapter: "First Blood", range: "02", goal: "Follow CO2 to a Host, feed and lay eggs", progress: `${d.feedingRuns} Feeding Runs`, complete: d.feedingRuns > 0 },
+    { chapter: "Exploration", range: "03", goal: "Discover three territories", progress: `${d.explored.length} discovered`, complete: d.explored.length >= 3 },
+    { chapter: "Expansion", range: "04", goal: "Lay at permanent Egg Spots in three outdoor territories", progress: `${count} / 3 occupied`, complete: count >= 3 },
+    { chapter: "Adaptation", range: "05", goal: "Venture outside and survive a Night of gusts or rain", progress: d.adapted ? "Weathered" : "Find shelter", complete: d.adapted },
+    { chapter: "Dispersal", range: "06", goal: "Cross the street to lay in the orchard barrel or construction tire", progress: d.dispersed ? "Established" : "Beyond the street", complete: d.dispersed },
+    { chapter: "Legacy", range: "07", goal: `Sustain ${LEGACY_POPULATION} Population before winter`, progress: `${colony.population} / ${LEGACY_POPULATION} Population`, complete: d.ending === "legacy" },
   ];
 }
 
@@ -158,15 +161,19 @@ export function objective(colony: Colony) {
     chapter: "Endless survival", range: "∞", goal: "Keep the dynasty alive", progress: `Peak Population ${colony.dynasty.peak}`, complete: false,
   };
   const steps = milestones(colony);
-  const index = [3, 7, 12, 17, 23, 29, Infinity].findIndex(end => colony.night <= end);
-  const current = steps[index]!;
-  const missed = steps.slice(0, index).find(s => !s.complete);
-  if (!missed) return current;
-  return { ...current, goal: missed.goal, progress: missed.progress, complete: false };
+  return steps.find(step => !step.complete) ?? steps[steps.length - 1]!;
+}
+
+export interface Defenses {
+  fan: boolean;
+  blanket: boolean;
+  net: boolean;
+  repellent: boolean;
+  glassEmpty: boolean;
 }
 
 /** Read once at dusk for geometry and again between Nights for the chronicle. */
-export function defenses(colony: Colony) {
+export function defenses(colony: Colony): Defenses {
   const d = colony.dynasty;
   return {
     blanket: d.humanFeeds >= 2,
@@ -174,18 +181,24 @@ export function defenses(colony: Colony) {
     glassEmpty: (colony.night >= 13 || d.glassUses >= 2) && d.occupied.glass !== colony.night - 1,
     repellent: colony.night >= 13 || occupiedCount(colony) >= 3 || d.sprayDeployed,
     net: d.peak >= 8,
-    windowOpen: !d.endless && colony.night === DEADLINE,
   };
 }
 
 export function responses(colony: Colony): string[] {
   const c = defenses(colony);
-  const entries: string[] = [];
+  const forecast = season(colony);
+  const entries = [
+    forecast.rain ? "Rain · take shelter beneath leaves. A puddle forms by the street."
+      : forecast.gusts ? "Gusts · drift with the wind or shelter beneath leaves." : "Light wind · follow the drifting CO2 trails.",
+    "Bedroom open · " + (forecast.windows[1] ? "west window open" : "west door only") +
+      (forecast.windows[2] ? " · east window open" : " · east door only"),
+  ];
+  if (forecast.gathering) entries.push("Gathering · guests are in the backyard.");
   if (c.blanket) entries.push("Blanket · feed on the exposed face");
   if (c.fan) entries.push("Fan · fly in the current to develop Storm wings");
   if (c.glassEmpty) entries.push("Drinking glass emptied");
   if (c.repellent) entries.push("Repellent · fly above the green cloud near the window");
   if (c.net) entries.push("Mosquito net · enter the gold gap above the headboard from the center");
-  if (c.windowOpen) entries.push("Window open · fumigation at dawn");
+  if (!colony.dynasty.endless && colony.night === DEADLINE) entries.push("Winter arrives at dawn.");
   return entries;
 }

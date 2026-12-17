@@ -1,11 +1,14 @@
 import type { Colony } from "../domain/colony.js";
-import { defenses } from "../domain/dynasty.js";
+import { defenses, type Defenses } from "../domain/dynasty.js";
+import { season, type Forecast } from "../domain/territory.js";
+import { BLOCK, LEAVES, panes } from "./block.js";
 import { BEDROOM, ROOM } from "./bedroom.js";
 import { boxHull, move, SOLIDS, sweep } from "./collision.js";
 import type { EggSpotC, Fan, Pos } from "./components.js";
 import { playerState, type NightWorld } from "./night.js";
 
-export const WINDOW = { x: 0.42, y: 1.8, z: -2.4 };
+const neighborhood = BLOCK.map(boxHull);
+export const leafHulls = LEAVES.map(boxHull);
 
 function box(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) {
   return {
@@ -53,29 +56,24 @@ const active = boxHull({ center: SPRAY.active, size: SPRAY.size });
 const quilt = boxHull(BLANKET);
 const panels = NET.panels.map(boxHull);
 
-export interface Conditions {
-  fan: boolean;
-  blanket: boolean;
-  net: boolean;
-  repellent: boolean;
-  glassEmpty: boolean;
-  windowOpen: boolean;
+export interface Conditions extends Defenses, Forecast {
   barriers: number[][];
   solids: number[][];
 }
 
-/** Snapshot the active hulls once for this Night. Never move the baked room
- * or another world's colliders when a new Night begins. */
+/** Static block hulls are shared. Each Night gets its own windows, obstacles
+ * and moving surfaces; a Headless Night never moves another Night’s Hosts. */
 export function conditionsFor(colony: Colony): Conditions {
-  const state = defenses(colony);
-  const barriers = [state.repellent ? active : parked];
+  const state = { ...defenses(colony), ...season(colony) };
+  const barriers = neighborhood.concat(panes(state.windows).map(boxHull));
+  barriers.push(state.repellent ? active : parked);
   if (state.blanket) barriers.push(quilt);
   if (state.net) barriers.push(...panels);
-  return { ...state, barriers, solids: SOLIDS.concat(barriers) };
+  return { ...state, barriers, solids: SOLIDS.concat(barriers, leafHulls) };
 }
 
 function underNet(p: Pos): boolean {
-  return p.x > gap.x && p.y < top && p.z > near && p.z < far;
+  return p.x > gap.x && p.x < ROOM.maxX && p.y < top && p.z > near && p.z < far;
 }
 
 /** Fly through the opening before landing; even a clear shot through it
@@ -87,16 +85,20 @@ export function blocked(conditions: Conditions, from: Pos, to: Pos): boolean {
   return sweep(from, delta, undefined, conditions.barriers) !== null;
 }
 
-export function moveInBedroom(conditions: Conditions, pos: Pos, vel: Pos, dt: number): void {
+export function moveInWorld(conditions: Conditions, pos: Pos, vel: Pos, dt: number): void {
   move(pos, vel, dt, conditions.solids);
 }
 
-export function arrangeBedroom(w: NightWorld): void {
+export function arrangeNeighborhood(w: NightWorld): void {
   const { conditions } = w.res;
-  if (conditions.glassEmpty) {
-    // Leave the physical glass on the desk, but no ripple, larvae or laying.
-    for (const id of w.query("eggSpot")) {
-      if (w.get<EggSpotC>(id, "eggSpot")!.habitat === "glass") w.destroy(id);
+  for (const id of w.query("eggSpot")) {
+    const spot = w.get<EggSpotC>(id, "eggSpot")!;
+    if (spot.habitat === "glass" && conditions.glassEmpty || spot.habitat === "puddle" && !conditions.puddle) {
+      w.destroy(id);
+    } else if (spot.habitat === "puddle" && !conditions.rain ||
+        spot.habitat === "glass" && (w.res.colony.dynasty.glassUses >= 2 || w.res.colony.night >= 13)) {
+      // A final Brood can still emerge during the last Night of water.
+      spot.used = true;
     }
   }
   if (conditions.fan) {
@@ -107,5 +109,5 @@ export function arrangeBedroom(w: NightWorld): void {
   }
   // A returning adult may have slept where a new barrier stands tonight.
   const player = playerState(w)!;
-  moveInBedroom(conditions, player.pos, player.vel, 0);
+  moveInWorld(conditions, player.pos, player.vel, 0);
 }

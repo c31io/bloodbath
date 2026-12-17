@@ -1,4 +1,4 @@
-export type HostKind = "human" | "cat";
+export type HostKind = "human" | "cat" | "dog";
 export type HostStage = "asleep" | "stirring" | "awake" | "hunting";
 
 export interface HostProfile {
@@ -14,6 +14,7 @@ export interface HostProfile {
 export const SWAT_DELAY = 0.5;
 export const HOST_PROFILE: Record<HostKind, HostProfile> = {
   human: { risePerSecond: 56, proximityPerSecond: 10, decayPerSecond: 26, stirringAt: 40, awakeAt: 75, calmFloor: 40 },
+  dog: { risePerSecond: 84, proximityPerSecond: 14, decayPerSecond: 38, stirringAt: 30, awakeAt: 65, calmFloor: 30 },
   cat: { risePerSecond: 125, proximityPerSecond: 18, decayPerSecond: 34, stirringAt: 35, awakeAt: 70, calmFloor: 45 },
 };
 

@@ -3,6 +3,9 @@ import type { Colony } from "../domain/colony.js";
 import type { HabitatId, OffspringCard, Rest, Sex, SpotQuality } from "../domain/types.js";
 import type { Life } from "./life.js";
 import type { Conditions } from "./conditions.js";
+import type { Outdoors } from "./outdoors.js";
+import type { Roamer } from "./roamers.js";
+import type { Territory } from "../domain/territory.js";
 import type { Swarm } from "./swarm.js";
 import type { HostKind, HostState } from "../domain/suspicion.js";
 import type { Host, Mosquito, Pos } from "./components.js";
@@ -48,8 +51,6 @@ export type NightAction = { id: number; point: Pos; normal: Pos } & (
   | { kind: "host" | "perch"; eye: Pos }
   | { kind: "nectar" }
   | { kind: "eggs" }
-  | { kind: "rally" }
-  | { kind: "escape" }
 );
 
 export interface NightState {
@@ -59,14 +60,15 @@ export interface NightState {
   capacity: number;
   fedOnHuman: boolean;
   spraying: boolean;
-  rallied: boolean;
-  exitProgress: number;
+  territory: Territory;
+  outsideSeconds: number;
+  hazard: string | null;
   eggSpot: HabitatId | null;
   rest: Rest | null;
   /** count of Nectar sips so far this Night (audio hooks compare against their own cursor) */
   sips: number;
   courtship: CourtshipState;
-  outcome: "alive" | "swatted" | "starved" | "mated" | "lostInWater" | "escaped";
+  outcome: "alive" | "swatted" | "starved" | "mated" | "lostInWater" | "lostOutside";
   dawn: number;
   /** Mosquito Time: how slow the world moves relative to the player. */
   worldScale: number;
@@ -76,6 +78,8 @@ export interface NightState {
 export interface NightResources {
   conditions: Conditions;
   swarm: Swarm;
+  roamers: Roamer[];
+  outdoors: Outdoors;
   /** Before first flight only. Dawn and adult systems wait for emergence. */
   life: Life | null;
   input: NightInput;
@@ -109,10 +113,10 @@ export function playerState(world: NightWorld): PlayerRef | null {
   };
 }
 
-/** Rest skips the remaining daylight wait, never a Swat or the deadline. */
+/** Rest skips the remaining flight, never an impending Swat or predator. */
 export function canRest(world: NightWorld): boolean {
-  const { night, conditions } = world.res;
-  if (conditions.windowOpen || night.dawn > DAWN_SECONDS - 12) return false;
+  const { night, outdoors } = world.res;
+  if (night.dawn > DAWN_SECONDS - 12 || outdoors.warning) return false;
   const id = playerState(world)?.mosquito.landedOn;
   return id != null && !world.has(id, "host")
     && world.query("host").every(host => hostStateOf(world, host).swatIn === null);

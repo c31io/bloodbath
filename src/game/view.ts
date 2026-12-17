@@ -5,19 +5,26 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { hasMutation } from "../domain/dynasty.js";
-import { BEDROOM, ROOM, SILL } from "./bedroom.js";
+import type { HabitatId } from "../domain/types.js";
+import { indoors } from "../domain/territory.js";
+import { BEDROOM, EGG_SPOTS, ROOM, SILL } from "./bedroom.js";
+import { BOUNDS } from "./block.js";
 import { BedroomChanges } from "./bedroomChanges.js";
 import { ColonyView } from "./colonyView.js";
-import { WindowView } from "./windowView.js";
+import { Landscape } from "./landscape.js";
+import { NeighborsView } from "./neighborsView.js";
+import { WeatherView } from "./weatherView.js";
+import { Senses } from "./senses.js";
+import { Sky } from "./sky.js";
 import { swarmSwat } from "./swarm.js";
-import { sweep } from "./collision.js";
-import { collisionWireframe } from "./wireframe.js";
+import { sweep, type Collider } from "./collision.js";
+import { CollisionView } from "./wireframe.js";
 import { ActionMark, HeatBody, Water, motes } from "./effects.js";
 import { loadProps } from "./props.js";
 import { HERO_BODY } from "./components.js";
 import type { EggSpotC, Fan, Host, Hot, Mosquito, Plume, Pos } from "./components.js";
 import type { NightWorld } from "./night.js";
-import { playerState } from "./night.js";
+import { playerState, posOf } from "./night.js";
 
 export interface SenseChannels {
   world: boolean;
@@ -25,99 +32,14 @@ export interface SenseChannels {
   co2: boolean;
 }
 
-/** Radial glow for the female mote. */
-function glowTexture(): THREE.Texture {
-  const c = document.createElement("canvas");
-  c.width = 64;
-  c.height = 64;
-  const g = c.getContext("2d")!;
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, "rgba(255,255,255,1)");
-  grad.addColorStop(0.35, "rgba(255,255,255,0.55)");
-  grad.addColorStop(1, "rgba(255,255,255,0)");
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+// Limit the cost of the multisampled HDR buffers and bloom on HiDPI laptops.
+function pixelRatio(): number {
+  return Math.min(devicePixelRatio, 2, Math.sqrt(2_400_000 / (innerWidth * innerHeight)));
 }
 
-/** Painted night view for the window backdrop: sky gradient, stars, moon,
- *  a two-layer city skyline with lit windows. Cosmetic entropy (Math.random),
- *  same license as the plumes. */
-function nightViewTexture(): THREE.Texture {
-  const c = document.createElement("canvas");
-  c.width = 1024;
-  c.height = 512;
-  const g = c.getContext("2d")!;
-  const sky = g.createLinearGradient(0, 0, 0, 512);
-  sky.addColorStop(0, "#060913");
-  sky.addColorStop(0.55, "#0b1226");
-  sky.addColorStop(0.8, "#16203c");
-  sky.addColorStop(1, "#1d2a4a");
-  g.fillStyle = sky;
-  g.fillRect(0, 0, 1024, 512);
-  for (let i = 0; i < 240; i++) {
-    const x = Math.random() * 1024;
-    const y = 60 + Math.random() * 300;
-    g.globalAlpha = 0.25 + Math.random() * 0.75;
-    g.fillStyle = Math.random() < 0.12 ? "#cfe0ff" : "#ffffff";
-    g.beginPath();
-    g.arc(x, y, 0.3 + Math.random() * 1.3, 0, 7);
-    g.fill();
-  }
-  g.globalAlpha = 1;
-  g.fillStyle = "#10182e";
-  let x = 0;
-  while (x < 1024) {
-    const w = 40 + Math.random() * 90;
-    const h = 60 + Math.random() * 90;
-    g.fillRect(x, 512 - 160 - h, w, h + 160);
-    x += w + Math.random() * 24;
-  }
-  const mx = 665;
-  const my = 230;
-  const mr = 30;
-  const halo = g.createRadialGradient(mx, my, mr * 0.4, mx, my, mr * 3.2);
-  halo.addColorStop(0, "rgba(220,228,255,0.55)");
-  halo.addColorStop(1, "rgba(220,228,255,0)");
-  g.fillStyle = halo;
-  g.beginPath();
-  g.arc(mx, my, mr * 3.2, 0, 7);
-  g.fill();
-  g.fillStyle = "#e8e6d8";
-  g.beginPath();
-  g.arc(mx, my, mr, 0, 7);
-  g.fill();
-  g.fillStyle = "rgba(180,178,166,0.5)";
-  for (const [dx, dy, cr] of [[-0.3, -0.2, 0.16], [0.25, 0.1, 0.22], [-0.05, 0.35, 0.12]] as Array<[number, number, number]>) {
-    g.beginPath();
-    g.arc(mx + dx * mr, my + dy * mr, cr * mr, 0, 7);
-    g.fill();
-  }
-  x = -20;
-  while (x < 1024) {
-    const w = 60 + Math.random() * 110;
-    const h = 40 + Math.random() * 70;
-    const y0 = 512 - 90 - h;
-    g.fillStyle = "#080c1a";
-    g.fillRect(x, y0, w, h + 90);
-    const dots = Math.floor((w * h) / 900);
-    for (let i = 0; i < dots; i++) {
-      if (Math.random() < 0.55) continue;
-      g.fillStyle = Math.random() < 0.7 ? "rgba(255,196,120,0.8)" : "rgba(170,220,255,0.7)";
-      g.fillRect(x + 6 + Math.random() * (w - 12), y0 + 6 + Math.random() * (h - 10), 2.5, 3.5);
-    }
-    x += w + Math.random() * 30;
-  }
-  const haze = g.createLinearGradient(0, 300, 0, 512);
-  haze.addColorStop(0, "rgba(60,80,140,0)");
-  haze.addColorStop(1, "rgba(60,80,140,0.18)");
-  g.fillStyle = haze;
-  g.fillRect(0, 300, 1024, 212);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+interface ParticleField {
+  points: THREE.Points;
+  attributes: THREE.BufferAttribute[];
 }
 
 interface HotView {
@@ -136,28 +58,31 @@ export class GameView {
   private camera: THREE.PerspectiveCamera;
   private composer: EffectComposer;
   private worldGroup = new THREE.Group();
+  private sky = new Sky(this.scene, this.worldGroup);
+  private landscape = new Landscape(this.worldGroup);
+  private weather = new WeatherView(this.worldGroup);
   private bedroom = new BedroomChanges(this.worldGroup);
-  private window = new WindowView(this.worldGroup);
   private colony?: ColonyView;
-  private moon = new THREE.DirectionalLight(0x7d90c8, 0.5);
-  private collisionLines?: THREE.LineSegments;
-  private glow = glowTexture();
+  private senses?: Senses;
+  private current: NightWorld | null = null;
+  private collisionLines?: CollisionView;
   private mark = new ActionMark();
   private heatGroup = new THREE.Group();
+  private neighbors = new NeighborsView(this.heatGroup);
   private bodies = new Map<string, HeatBody>();
   private hot: HotView[] = [];
   private co2Group = new THREE.Group();
   private viewport = new THREE.Vector2();
-  private plumes: THREE.BufferAttribute[] = [];
-  private dust: THREE.BufferAttribute[] = [];
+  private plumes: (ParticleField & { pos: Pos })[] = [];
+  private dust?: ParticleField;
   private nightGroup = new THREE.Group();
   private propsGroup = new THREE.Group();
   private props = new Map<string, THREE.Object3D>();
   private fallbacks: THREE.Object3D[] = [];
+  private surfaces = new Map<HabitatId, Water>();
   private waters: Water[] = [];
   private fanBlades?: THREE.Group;
   private fan?: Fan;
-  private femaleMote?: { sprite: THREE.Sprite; pos: Pos };
   private idleAngle = 0;
   private clock = new THREE.Clock();
   // The hero: the player's own mosquito body. A camera child in play (the
@@ -174,33 +99,40 @@ export class GameView {
   private heroSize = 1;
   private wingLength = 1;
   private heroOffset = new THREE.Vector3();
-  private heroMode: "menu" | "fp" | null = null;
   private heroAir = 1; // 1 flying, 0 landed
   private flapPhase = 0;
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({ canvas, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(pixelRatio());
     this.renderer.setSize(innerWidth, innerHeight);
 
     // The landing mark and retracted body must both fit at 25 mm clearance.
-    this.camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.004, 40);
+    this.camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.004, 65);
     // The hero model rides the camera: it must be in the scene graph for
     // camera children to render.
     this.scene.add(this.camera);
+    this.camera.add(this.heroPivot);
     void new GLTFLoader()
       .loadAsync(`${import.meta.env.BASE_URL}models/mosquito.glb`)
       .then((gltf) => {
         this.heroModel = gltf.scene;
-        this.heroModel.scale.setScalar(0.2);
-        this.heroModel.rotation.y = Math.PI; // authored facing +Z; fly nose-first
+        // A fine, cool edge separates the indigo body from dark foliage.
+        this.heroModel.traverse((o) => {
+          if (!(o instanceof THREE.Mesh)) return;
+          const material = o.material as THREE.MeshStandardMaterial;
+          material.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `
+              float edge = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+              outgoingLight += vec3(0.17, 0.28, 0.54) * edge * edge * edge;
+              #include <opaque_fragment>`);
+          };
+        });
         this.heroWingR = this.heroModel.getObjectByName("wingR") ?? null;
         this.heroWingL = this.heroModel.getObjectByName("wingL") ?? null;
         this.heroAbdomen = this.heroModel.getObjectByName("abdomen") ?? null;
         this.heroPivot.add(this.heroModel);
-        this.propsGroup.add(this.heroPivot); // menu hover until a Night binds
       })
       .catch(() => {}); // cosmetic: play without the hero if it fails to load
-    this.scene.fog = new THREE.FogExp2(0x05070f, 0.16);
     // MSAA on the composer's target: the post pipeline bypasses the canvas
     // multisample buffer, so without this every edge aliases on DPR-1 screens.
     // The target must be DRAWING-BUFFER sized: EffectComposer never resizes a
@@ -214,8 +146,15 @@ export class GameView {
     this.scene.add(this.worldGroup, this.heatGroup, this.co2Group);
     this.worldGroup.add(this.propsGroup, this.nightGroup, this.mark.mesh);
 
-    this.buildRoom();
+    this.buildBedroomDetails();
     this.buildLights();
+    for (const habitat of Object.keys(EGG_SPOTS) as HabitatId[]) {
+      const { quality, anchor } = EGG_SPOTS[habitat];
+      const water = new Water({ habitat, quality, used: false }, anchor, this.sky.fog.color);
+      water.mesh.visible = habitat !== "puddle";
+      this.surfaces.set(habitat, water);
+      this.worldGroup.add(water.mesh);
+    }
     void loadProps(this.propsGroup).then(() => {
       for (const wrapper of this.propsGroup.children) {
         if (wrapper.userData.file) this.props.set(wrapper.userData.file, wrapper);
@@ -225,7 +164,7 @@ export class GameView {
     });
 
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.85, 0.55);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.42, 0.72, 0.64);
     this.composer.addPass(bloom);
     this.composer.addPass(new OutputPass());
     this.composer.setSize(innerWidth, innerHeight); // align internal sizes with the buffer
@@ -233,6 +172,11 @@ export class GameView {
     addEventListener("resize", () => {
       this.camera.aspect = innerWidth / innerHeight;
       this.camera.updateProjectionMatrix();
+      const ratio = pixelRatio();
+      if (this.renderer.getPixelRatio() !== ratio) {
+        this.renderer.setPixelRatio(ratio);
+        this.composer.setPixelRatio(ratio);
+      }
       this.renderer.setSize(innerWidth, innerHeight);
       this.renderer.getDrawingBufferSize(this.viewport);
       this.composer.setSize(innerWidth, innerHeight);
@@ -252,14 +196,11 @@ export class GameView {
   private box(w: number, h: number, d: number, x: number, y: number, z: number, material: THREE.Material): THREE.Mesh {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
     mesh.position.set(x, y, z);
-    this.worldGroup.add(mesh);
+    this.propsGroup.add(mesh);
     return mesh;
   }
 
   private buildLights(): void {
-    this.scene.add(new THREE.AmbientLight(0x232a45, 0.7));
-    this.moon.position.set(0, 4, -6);
-    this.scene.add(this.moon);
     const lamp = new THREE.PointLight(0xffa050, 9, 6, 2);
     lamp.position.set(BEDROOM.lamp.anchor.x, BEDROOM.lamp.anchor.y, BEDROOM.lamp.anchor.z);
     this.scene.add(lamp);
@@ -268,37 +209,11 @@ export class GameView {
     this.scene.add(laptopGlow);
   }
 
-  private buildRoom(): void {
-    const R = { x: -ROOM.minX, z: -ROOM.minZ, h: ROOM.height };
-    this.box(R.x * 2, 0.1, R.z * 2, 0, -0.05, 0, this.mat(0x241f31));
-    this.box(R.x * 2, 0.1, R.z * 2, 0, R.h, 0, this.mat(0x181523));
-    this.box(0.1, R.h, R.z * 2, -R.x, R.h / 2, 0, this.mat(0x2c2540));
-    // north wall, split around the window opening (x -0.8..0.8, y 1.41..2.15)
-    const wall = this.mat(0x2c2540);
-    this.box(R.x * 2, 1.41, 0.1, 0, 0.705, -R.z, wall);
-    this.box(R.x * 2, 0.85, 0.1, 0, 2.575, -R.z, wall);
-    this.box(2.2, 0.74, 0.1, -1.9, 1.78, -R.z, wall);
-    this.box(2.2, 0.74, 0.1, 1.9, 1.78, -R.z, wall);
-    this.box(0.1, R.h, R.z * 2, R.x, R.h / 2, 0, this.mat(0x2c2540));
-    this.box(R.x * 2, R.h, 0.1, 0, R.h / 2, R.z, this.mat(0x2c2540));
-
+  private buildBedroomDetails(): void {
     const { size, center } = SILL;
     this.box(size.x, size.y, size.z, center.x, center.y, center.z, this.mat(0x35294a));
-
-    // Fixed lintel and centre post. The right sash is hinged in WindowView.
-    const frame = this.mat(0x0c0a14);
-    this.box(1.68, 0.08, 0.12, 0, 2.15, -R.z, frame);
-    this.box(0.05, 0.74, 0.06, 0, 1.78, -R.z, frame);
-    const view = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 12),
-      new THREE.MeshBasicMaterial({ map: nightViewTexture(), fog: false, toneMapped: false }),
-    );
-    view.position.set(-1, 2.2, -10.5);
-    this.worldGroup.add(view);
-    this.box(0.06, 1.3, 0.06, -0.8, 1.6, -R.z + 0.1, this.mat(0x0c0a14));
-    this.box(0.06, 1.3, 0.06, 0.8, 1.6, -R.z + 0.1, this.mat(0x0c0a14));
     this.box(1.0, 0.02, 1.4, -1.5, 0.02, 1.5, this.mat(0x5a3550, { rough: 1 }));
-    this.box(0.05, 2.0, 0.9, R.x - 0.06, 1.0, 1.2, this.mat(0x35294a));
+    this.box(0.05, 2.0, 0.9, ROOM.maxX - 0.06, 1.0, 1.2, this.mat(0x35294a));
 
     // ceiling fan: hub + three blades, spun by the ECS angle each frame
     const fanGroup = new THREE.Group();
@@ -314,7 +229,7 @@ export class GameView {
       fanGroup.add(arm);
     }
     this.fanBlades = fanGroup;
-    this.worldGroup.add(fanGroup);
+    this.propsGroup.add(fanGroup);
   }
 
   /** Drop every per-Night mesh. Loaded models and their shaders are shared
@@ -322,19 +237,26 @@ export class GameView {
   private clearNight(): void {
     for (const group of [this.nightGroup, this.co2Group]) {
       for (const child of group.children) {
-        const o = child as THREE.Mesh | THREE.Points | THREE.Sprite;
+        const o = child as THREE.Mesh | THREE.Points;
         if (o instanceof THREE.InstancedMesh) o.dispose(); // instance attributes
-        if (!(o as THREE.Sprite).isSprite) o.geometry.dispose(); // sprites share geometry
+        o.geometry.dispose();
         (o.material as THREE.Material).dispose();
       }
       group.clear();
     }
+    this.current = null;
+    this.collisionLines?.reset();
     for (const body of this.bodies.values()) body.update(0, true, null);
+    for (const [habitat, water] of this.surfaces) {
+      water.mesh.visible = habitat !== "puddle";
+      delete water.mesh.userData.entity;
+    }
     this.mark.mesh.visible = false;
     this.fallbacks.length = this.hot.length = this.waters.length = 0;
-    this.plumes.length = this.dust.length = 0;
+    this.plumes.length = 0;
+    this.dust = undefined;
     this.fan = undefined;
-    this.femaleMote = undefined;
+    this.senses = undefined;
     this.colony = undefined;
     this.flapPhase = 0;
     this.heroF = this.heroAir = this.heroSize = this.wingLength = 1;
@@ -363,6 +285,7 @@ export class GameView {
   /** Bind live ECS entities to view meshes: Hosts, Heat, Egg Spots, Nectar, airflow, CO2 and the female. */
   bindWorld(world: NightWorld): void {
     this.clearNight();
+    this.current = world;
     const { conditions, colony, character, swarm } = world.res;
     this.heroSize = colony.skills.has("rapidDevelopment") ? 0.85 : 1;
     this.wingLength = hasMutation(character, "wings") ? 1.3 : 1;
@@ -408,14 +331,16 @@ export class GameView {
 
     }
 
+    for (const surface of this.surfaces.values()) surface.mesh.visible = false;
     for (const id of world.query("eggSpot")) {
       const spot = world.get<EggSpotC>(id, "eggSpot")!;
-      const pos = world.get<Pos>(id, "pos")!;
-      const water = new Water(spot, pos);
+      const water = this.surfaces.get(spot.habitat)!;
+      water.spot = spot;
+      water.mesh.visible = true;
       water.mesh.userData.entity = id;
-      this.nightGroup.add(water.mesh);
       this.waters.push(water);
     }
+    this.senses = new Senses(world, this.waters, this.nightGroup, this.viewport);
     const nurseries = this.waters.filter(w => colony.dynasty.occupied[w.spot.habitat] !== undefined);
     if (swarm.members.length || nurseries.length) {
       this.colony = new ColonyView(swarm.members.length, nurseries, 0.12 * this.heroSize);
@@ -425,6 +350,7 @@ export class GameView {
     if (this.props.size) this.bindProps();
     else for (const id of world.query("plant")) {
       const pos = world.get<Pos>(id, "pos")!;
+      if (!indoors(pos)) continue;
       const pot = this.fallback(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.16, 10), this.mat(0x7a4a3a)));
       pot.position.set(pos.x, pos.y - 0.08, pos.z);
       pot.userData.entity = id;
@@ -443,40 +369,22 @@ export class GameView {
     const gain = playerState(world)?.mosquito.senseMod ?? 1;
     for (const id of world.query("plume")) {
       const plume = world.get<Plume>(id, "plume")!;
-      const { points, attributes } = motes(plume.positions, this.viewport, plume, gain);
-      this.co2Group.add(points);
-      this.plumes.push(...attributes);
+      const field = motes(plume.positions, this.viewport, plume, gain);
+      this.co2Group.add(field.points);
+      this.plumes.push({ ...field, pos: posOf(world, id) });
     }
 
     const fanId = world.query("fan")[0];
     if (fanId !== undefined) {
       this.fan = world.get<Fan>(fanId, "fan")!;
       if (conditions.fan) {
-        const { points, attributes } = motes(this.fan.dust, this.viewport);
-        this.nightGroup.add(points);
-        this.dust.push(...attributes);
+        this.dust = motes(this.fan.dust, this.viewport);
+        this.nightGroup.add(this.dust.points);
       }
-    }
-
-    const female = world.query("femalePath")[0];
-    if (female !== undefined) {
-      const sprite = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: this.glow,
-          color: 0xbfe8ff,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          transparent: true,
-          opacity: 0.9,
-        }),
-      );
-      sprite.scale.setScalar(0.09);
-      this.co2Group.add(sprite);
-      this.femaleMote = { sprite, pos: world.get<Pos>(female, "pos")! };
     }
   }
 
-  /** Per-frame sync: camera, fan, Heat, CO2, Egg Spots, the female mote. Null world = menu idle. */
+  /** Null world = menu idle. Keep all spatial views on the same eye and clock. */
   sync(world: NightWorld | null, channels: SenseChannels): void {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     const t = performance.now() / 1000;
@@ -487,9 +395,12 @@ export class GameView {
     this.heroPivot.visible = channels.world && (!life || (life.phase === "emergence" && life.progress >= 0.91));
     this.heatGroup.visible = channels.world || (!!ref && channels.heat && !wireOnly);
     this.co2Group.visible = !!ref && channels.co2 && !wireOnly;
-    this.bedroom.sync(ref ? world : null, t, this.props);
-    this.window.sync(ref ? world : null, t);
-    this.moon.intensity = ref && world?.res.conditions.windowOpen ? 1.3 : 0.5;
+    const fov = ref ? 75 : 68;
+    if (this.camera.fov !== fov) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
+    const eye = this.camera.position;
     if (ref && world) {
       const { mosquito: m, pos: p } = ref;
       this.camera.rotation.set(m.pitch, m.yaw, m.roll, "YXZ");
@@ -502,51 +413,90 @@ export class GameView {
         if (!fx.body) continue;
         const d = this.camera.position.distanceTo(fx.pos);
         const heat = channels.heat ? Math.max(0, 1 - d / HEAT_RANGE) * fx.hot.strength * pulse : 0;
-        const swat = fx.host ? fx.host.state.swatIn ?? swarmSwat(world, fx.host.kind) : null;
-        fx.body.update(heat, channels.world, swat);
+        const swat = fx.host && fx.host.kind !== "dog" ? fx.host.state.swatIn ?? swarmSwat(world, fx.host.kind) : null;
+        fx.body.update(heat, channels.world && d < 15, swat);
       }
 
       if (channels.world) {
         this.colony?.sync(world, t);
-        for (const water of this.waters) {
-          water.update(this.camera.position.distanceTo(water.pos), t, action?.id === water.mesh.userData.entity);
+        this.senses?.sync(world, this.camera, t);
+        if (this.dust) {
+          this.dust.points.visible = eye.distanceToSquared(BEDROOM.fan.anchor) < 7 * 7;
+          if (this.dust.points.visible) for (const attr of this.dust.attributes) attr.needsUpdate = true;
         }
-        for (const attr of this.dust) attr.needsUpdate = true;
       }
 
       // Only the ECS advances the fields. Upload in place when visible.
       if (this.co2Group.visible) {
-        for (const attr of this.plumes) attr.needsUpdate = true;
-        if (this.femaleMote) this.femaleMote.sprite.position.copy(this.femaleMote.pos);
+        for (const { points, pos, attributes } of this.plumes) {
+          points.visible = eye.distanceToSquared(pos) < 22 * 22;
+          if (points.visible) for (const attr of attributes) attr.needsUpdate = true;
+        }
       }
 
       if (this.fan && this.fanBlades) this.fanBlades.rotation.y = this.fan.angle;
       if (this.heroPivot.visible) this.updateHero(dt, t, world, m, ref.vel);
     } else {
-      if (this.hot.length) this.clearNight();
-      this.idleAngle += dt * 0.12;
-      this.camera.position.set(Math.cos(this.idleAngle) * 1.6, 1.6 + Math.sin(this.idleAngle * 0.7) * 0.3, Math.sin(this.idleAngle) * 1.4);
-      this.camera.lookAt(0.8, 0.9, 0);
+      if (this.current) this.clearNight();
+      this.idleAngle += dt * 0.16;
+      // Across the Garden pond, toward the lit cottage and Bedroom. Keep the
+      // pond on the open right of the title even at the ends of the drift.
+      eye.set(-11.2 + Math.sin(this.idleAngle) * 0.38, 2.45 + Math.sin(this.idleAngle * 0.72) * 0.09, -9.5);
+      this.camera.lookAt(-5.9, 1.02, -4.2);
       if (this.fanBlades) this.fanBlades.rotation.y += dt * 1.5;
       this.updateHero(dt, t, null, null, null);
     }
 
+    const active = ref ? world : null;
+    this.sky.sync(active, t);
+    this.landscape.sync(active, eye, t);
+    this.weather.sync(active, eye, t);
+    this.neighbors.sync(active, eye, t, channels.world, channels.heat && !wireOnly);
+    this.bedroom.sync(active, t, this.props);
+    this.propsGroup.visible = eye.lengthSq() < 15 * 15;
+    if (this.collisionLines?.visible) this.collisionLines.sync(active);
+    if (channels.world) {
+      const selected = active?.res.night.action?.id;
+      for (const water of this.surfaces.values()) {
+        if (!water.mesh.visible) continue;
+        water.update(eye.distanceTo(water.pos), t, selected !== undefined && selected === water.mesh.userData.entity);
+      }
+    }
     this.composer.render();
+  }
+
+  /** How far a point on the camera-mounted body can extend. Water isn't a
+   * flight obstacle, but the legs must remain above it during emergence. */
+  private clearance(solids: number[][], x: number, y: number, z: number): number {
+    const off = this.heroOffset.set(x, y, z).applyQuaternion(this.camera.quaternion);
+    const cam = this.camera.position;
+    const mg = HERO_BODY.margin;
+    let target = sweep(cam, off, undefined, solids)?.time ?? 1;
+    if (off.x < 0) target = Math.min(target, (BOUNDS.minX + mg - cam.x) / off.x);
+    if (off.x > 0) target = Math.min(target, (BOUNDS.maxX - mg - cam.x) / off.x);
+    if (off.z < 0) target = Math.min(target, (BOUNDS.minZ + mg - cam.z) / off.z);
+    if (off.z > 0) target = Math.min(target, (BOUNDS.maxZ - mg - cam.z) / off.z);
+    if (off.y > 0) target = Math.min(target, (BOUNDS.height - mg - cam.y) / off.y);
+    if (off.y < 0) {
+      target = Math.min(target, (mg - cam.y) / off.y);
+      for (const { pos, mesh } of this.waters) {
+        if (cam.y < pos.y) continue;
+        const fraction = (pos.y + 0.012 - cam.y) / off.y;
+        if (fraction >= target) continue;
+        const dx = cam.x + off.x * fraction - pos.x;
+        const dz = cam.z + off.z * fraction - pos.z;
+        if (dx * dx + dz * dz < (mesh.scale.x * 0.5 + 0.05) ** 2) target = fraction;
+      }
+    }
+    return target;
   }
 
   /** Hero pose + flap. In play it rides the camera (the lower-center "you");
    *  wings buzz while flying, fold flat when landed, and the belly swells
-   *  while feeding. On the menu it hovers at the idle look target, facing
-   *  the drifting camera. Cosmetic only — never touches the sim. */
+   *  while feeding. The menu pose is in three-quarter profile. */
   private updateHero(dt: number, t: number, world: NightWorld | null, m: Mosquito | null, vel: Pos | null): void {
     if (!this.heroModel) return;
     const mode = world ? "fp" : "menu";
-    if (this.heroMode !== mode) {
-      this.heroPivot.removeFromParent();
-      (mode === "fp" ? this.camera : this.propsGroup).add(this.heroPivot);
-      this.heroMode = mode;
-      this.heroF = 1;
-    }
 
     // 1 flying, 0 landed; eases over ~0.25 s on takeoff and touchdown
     if (m) this.heroAir += ((m.landedOn !== null ? 0 : 1) - this.heroAir) * Math.min(1, dt * 7);
@@ -571,20 +521,17 @@ export class GameView {
       this.heroWingL.scale.x = this.wingLength;
     }
     if (world && m && vel) {
-      // Trace from the eye outwards so even a thin surface between the eye
-      // and the tip retracts the body. Extend smoothly, retract immediately.
-      const off = this.heroOffset.set(0, -HERO_BODY.down, -(HERO_BODY.fwd + HERO_BODY.reach))
-        .applyQuaternion(this.camera.quaternion);
-      const cam = this.camera.position;
-      const mg = HERO_BODY.margin;
-      let target = sweep(cam, off, undefined, world.res.conditions.solids)?.time ?? 1;
-      if (off.x < 0) target = Math.min(target, (ROOM.minX + mg - cam.x) / off.x);
-      if (off.x > 0) target = Math.min(target, (ROOM.maxX - mg - cam.x) / off.x);
-      if (off.z < 0 && world.res.night.exitProgress === 0) target = Math.min(target, (ROOM.minZ + mg - cam.z) / off.z);
-      if (off.z > 0) target = Math.min(target, (ROOM.maxZ - mg - cam.z) / off.z);
-      if (off.y < 0) target = Math.min(target, (mg - cam.y) / off.y);
-      if (off.y > 0) target = Math.min(target, (ROOM.height - mg - cam.y) / off.y);
-      target = Math.max(0.04, target);
+      // Trace the nose, low rear legs and both wingtips. A single ray misses
+      // the sill during a bank or the water below an upward-looking eye.
+      const { solids } = world.res.conditions;
+      const { down, fwd, reach } = HERO_BODY;
+      const span = 0.1 * this.wingLength * this.heroSize;
+      const target = Math.max(0.04, Math.min(
+        this.clearance(solids, 0, -down, -fwd - reach),
+        this.clearance(solids, 0, -down - 0.032 + 0.025 * air, -fwd + 0.075),
+        this.clearance(solids, -span, -down + 0.06, -fwd + 0.035),
+        this.clearance(solids, span, -down + 0.06, -fwd + 0.035),
+      ));
       this.heroF = Math.min(target, this.heroF + (target - this.heroF) * Math.min(1, dt * 12));
       const k = this.heroF;
       // body: bob and sway with the flap beat, pitch with vertical speed
@@ -599,31 +546,56 @@ export class GameView {
         this.heroAbdomen.scale.setScalar(m.feeding ? 1 + 0.06 * Math.sin(t * 6) : 1);
       }
     } else {
-      // menu showpiece: hover at the idle look target, nose toward the camera
-      this.heroModel.scale.setScalar(0.2); // undo any fp retraction scale
-      this.heroPivot.position.set(0.8, 1.02 + 0.04 * Math.sin(t * 2.1), 0);
-      this.heroPivot.rotation.set(0, Math.atan2(this.camera.position.x - 0.8, this.camera.position.z), 0, "YXZ");
+      const halfWidth = 1.5 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect;
+      const x = halfWidth * 0.56 + 0.035 * Math.sin(t * 0.87);
+      this.heroModel.scale.setScalar(0.55 * Math.min(1, halfWidth * 0.82));
+      this.heroPivot.position.set(x, -0.27 + 0.04 * Math.sin(t * 2.1), -1.5);
+      this.heroPivot.rotation.set(-0.06, -Math.atan2(x, 1.5) - 0.56 + 0.11 * Math.sin(t * 0.65), -0.06, "YXZ");
       this.heroModel.rotation.set(0, 0, 0, "YXZ");
       if (this.heroAbdomen) this.heroAbdomen.scale.setScalar(1);
     }
   }
-  /** Static across Nights and independent of Vision for a collision-only view. */
+  /** Independent of Vision for a collision-only view. */
   showCollision(visible: boolean): void {
     if (visible && !this.collisionLines) {
-      this.collisionLines = collisionWireframe();
+      this.collisionLines = new CollisionView();
       this.scene.add(this.collisionLines);
     }
+    if (!visible) this.collisionLines?.reset();
     if (this.collisionLines) this.collisionLines.visible = visible;
   }
 
   /** Entity id under normalized device coordinates, for the inspector. */
   raycastEntity(nx: number, ny: number): number | undefined {
+    const world = this.current;
+    if (!world) return;
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(nx * 2 - 1, -(ny * 2 - 1)), this.camera);
-    for (const h of ray.intersectObjects(this.worldGroup.children, false)) {
-      const entity = h.object.userData.entity as number | undefined;
-      if (entity !== undefined) return entity;
+    const delta = ray.ray.direction.clone().multiplyScalar(this.camera.far);
+    let entity: number | undefined;
+    let nearest = this.camera.far;
+    for (const id of world.query("collider")) {
+      const hit = sweep(ray.ray.origin, delta, world.get<Collider>(id, "collider")!);
+      if (hit && hit.time * this.camera.far < nearest) {
+        nearest = hit.time * this.camera.far;
+        entity = id;
+      }
     }
-    return undefined;
+    for (const mesh of this.fallbacks) {
+      if (!mesh.visible || mesh.userData.entity === undefined) continue;
+      const hit = ray.intersectObject(mesh)[0];
+      if (hit && hit.distance < nearest) {
+        nearest = hit.distance;
+        entity = mesh.userData.entity;
+      }
+    }
+    for (const water of this.waters) {
+      const hit = ray.intersectObject(water.mesh)[0];
+      if (hit && hit.distance < nearest && hit.point.distanceTo(water.pos) <= water.mesh.scale.x / 2) {
+        nearest = hit.distance;
+        entity = water.mesh.userData.entity;
+      }
+    }
+    return entity;
   }
 }

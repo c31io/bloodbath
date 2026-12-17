@@ -375,7 +375,7 @@ const _guard: Record<NightResult["kind"], true> = {
   starved: true,
   mated: true,
   rested: true,
-  escaped: true,
+  lostOutside: true,
   lostInWater: true,
 };
 void _guard;

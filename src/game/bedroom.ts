@@ -74,6 +74,12 @@ export const EGG_SPOTS = {
   bowl: BEDROOM.bowlSpot,
   drain: BEDROOM.drainSpot,
   vase: BEDROOM.vaseSpot,
-} satisfies Record<HabitatId, { anchor: Pos; quality: SpotQuality }>;
+  pond: { anchor: { x: -9, y: 0.04, z: -6.5 }, diameter: 2.7, quality: "royal" },
+  birdbath: { anchor: { x: 2, y: 1.04, z: -7 }, diameter: 0.8, quality: "royal" },
+  pool: { anchor: { x: 10, y: 0.06, z: -7 }, diameter: 3.5, quality: "ember" },
+  barrel: { anchor: { x: -4, y: 0.85, z: -17 }, diameter: 0.8, quality: "ember" },
+  tire: { anchor: { x: 8, y: 0.22, z: -17 }, diameter: 0.65, quality: "royal" },
+  puddle: { anchor: { x: -2, y: 0.025, z: -9 }, diameter: 1.4, quality: "plain" },
+} satisfies Record<HabitatId, { anchor: Pos; quality: SpotQuality; diameter: number }>;
 
 export const SILL = { center: { x: 0, y: 1.38, z: -2.36 }, size: { x: 1.1, y: 0.06, z: 0.32 } };

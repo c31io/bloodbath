@@ -1,7 +1,7 @@
 import { TERRITORIES, territoryOf } from "../domain/territory.js";
 import { HABITATS, type Life } from "../game/life.js";
 
-function instruction(life: Life): string {
+function instruction(life: Life, predatorNear: boolean): string {
   switch (life.phase) {
     case "egg": return life.progress < 1 ? "The shell is thinning…" : "Click to break the shell";
     case "emergence":
@@ -11,7 +11,7 @@ function instruction(life: Life): string {
   }
   if (life.warning < 2.4) return life.y < 2 ? "Dive! Hold S to escape the surface wave" : "Stay below the wave";
   if (life.air < 0.33) return "Low air · Hold W to reach the surface";
-  if (life.predator && Math.hypot(life.predator.x - life.x, life.predator.y - life.y) < 3) return "Swim away from the red predator!";
+  if (predatorNear) return "Swim away from the red predator!";
   if (life.phase === "pupa") return life.progress === 1 ? "Rise to the surface to emerge" : "Float to breathe · Dive with S when the water stirs";
   if (life.molt > 0) return `Molted · Instar ${life.instar} of 4`;
   if (life.eaten >= life.needed) return "Well fed · Stay safe until you transform";
@@ -67,8 +67,11 @@ export class Growth {
     this.food.textContent = phase === "larva" ? `Food ${Math.min(life.eaten, life.needed)} / ${life.needed}` : "";
     this.air.style.transform = `scaleX(${life.air})`;
     this.health.style.transform = `scaleX(${life.health})`;
-    this.hint.textContent = locked ? instruction(life) : "Click to continue";
-    this.hint.classList.toggle("danger", locked && (life.air < 0.33 || life.warning < 2.4 || life.hurt > 0));
+    const predatorNear = !!life.predator && Math.hypot(life.predator.x - life.x, life.predator.y - life.y) < 3;
+    this.hint.textContent = locked ? instruction(life, predatorNear) : "Click to continue";
+    const exposed = life.warning < 2.4 && life.y < 2;
+    this.root.classList.toggle("emergency", locked && !this.vitals.hidden &&
+      (life.air < 0.33 || exposed || predatorNear || life.hurt > 0));
     this.controls.textContent = phase === "egg" ? HABITATS[habitat].description :
       phase === "emergence" ? `Dusk · ${TERRITORIES[territoryOf(habitat)]}` : "A / D swim  ·  W rise  ·  S dive";
   }

@@ -79,7 +79,8 @@ export function showHow(onClose: () => void): void {
       <dt>Heat</dt><dd>Look for warm orange outlines nearby. A lamp glows but doesn’t breathe.</dd>
       <dt>Humidity</dt><dd>Blue beads rise from water. A rain puddle is temporary; a barrel can sustain a colony.</dd>
       <dt>Wind</dt><dd>Watch the drift of airborne motes. Ride a tailwind or brake against a gust.</dd>
-      <dt>Vibration</dt><dd>Amber ripples signal danger. Change height or veer away.</dd>
+      <dt>Vibration</dt><dd>Amber ripples point toward danger. Change height or veer away.</dd>
+      <dt>Emergencies</dt><dd>Red edges mean act now. Follow the warning, check air or Energy, or lay eggs before dawn. Reduced motion keeps the edges steady.</dd>
       <dt>Wingbeat</dt><dd>Violet rings lead males to a mate near the pond. Mirror her until she glows mint. Courtship earns Skill Points but costs his life.</dd>
     </dl>
     <h3>Return before dawn</h3>

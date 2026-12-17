@@ -23,6 +23,7 @@ Choose a male Offspring for Courtship. Sip Nectar, follow the wingbeats over the
 - **Vision, Heat and CO2:** silhouettes reveal the terrain, Heat outlines nearby warm surfaces and CO2 drifts downwind from Hosts. A lamp can glow without leaving a trail.
 - **Wind and humidity:** use the current on long crossings. Fly low beneath leaves for shelter and follow moisture toward water.
 - **Vibration and wingbeats:** watch for approaching danger and listen for the colony. Dragonflies skim the water, bats dive from above, and webs can block fence openings. Climb above passing cars and watch the sprinkler’s sweep.
+- **Emergencies:** a red pulse at the edges signals immediate danger, low air or Energy, or the last 15 seconds to lay eggs. Follow the warning. With reduced motion enabled, the edges stay steady.
 - **Mosquito Time:** the world moves at 40% speed while you fly at full speed.
 
 The Bedroom is optional. Enter through the open pane above the sill. A blanket, a fan, repellent and a mosquito net can complicate return visits. The cottage and porch have doors even when their windows close. A dog patrols the porch and guests gather on some Nights.

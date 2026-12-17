@@ -96,7 +96,7 @@ export interface HudState {
   colony: Colony;
   characterName: string;
   characterSex: string;
-  nightOver: boolean;
+  locked: boolean;
 }
 
 const STAGE_LABEL: Record<HostState["stage"], string> = {
@@ -155,11 +155,6 @@ export class Hud {
 
   showMeta(visible: boolean): void {
     this.refs.root.dataset.playing = visible ? "true" : "false";
-  }
-
-  setLockHint(visible: boolean): void {
-    this.refs.lockHint.style.display = visible ? "block" : "none";
-    this.refs.action.hidden = visible;
   }
 
   setSuspicionVisible(visible: boolean): void {
@@ -229,7 +224,9 @@ export class Hud {
   }
 
   update(state: HudState): void {
-    const { world, colony } = state;
+    const { world, colony, locked } = state;
+    this.refs.lockHint.style.display = locked ? "none" : "block";
+    this.refs.action.hidden = !locked;
     const p = playerState(world);
     if (!p) return;
     const m = p.mosquito;
@@ -239,7 +236,8 @@ export class Hud {
     this.updateLocal(world, p);
     this.refs.dawnFill.style.width = `${Math.max(0, Math.min(100, (night.dawn / DAWN_SECONDS) * 100))}%`;
     this.refs.energyFill.style.width = `${(m.energy / m.maxEnergy) * 100}%`;
-    this.refs.energyFill.classList.toggle("depleted", m.energy < 22);
+    const depleted = m.energy < 22;
+    this.refs.energyFill.classList.toggle("depleted", depleted);
     this.refs.bloodRow.style.display = m.sex === "female" ? "block" : "none";
     const choices = m.sex === "female" ? broodSize(night.blood, night.capacity) : 0;
     if (m.sex === "female") {
@@ -308,7 +306,10 @@ export class Hud {
       }
     }
     show(this.refs.action, prompt);
-    this.refs.action.classList.toggle("urgent", danger || night.spraying);
+    const immediate = danger || night.spraying;
+    this.refs.action.classList.toggle("urgent", immediate);
+    const late = night.blood > 0 && night.dawn <= 15;
+    this.refs.root.classList.toggle("emergency", locked && (immediate || !!world.res.outdoors.warning || depleted || late));
 
     this.refs.courtshipRow.style.display = night.courtship.active ? "block" : "none";
     this.refs.courtshipFill.style.width = `${night.courtship.resonance}%`;

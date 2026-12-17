@@ -102,13 +102,15 @@ export class Senses {
   private time = { value: 0 };
   private matched = { value: false };
   private strength = { value: 0 };
+  private reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  private vibrationTime = { value: 0 };
   private source = new THREE.Vector3();
   private inverse = new THREE.Quaternion();
   private female?: Pos;
   private data: THREE.BufferAttribute;
   private beats: THREE.Points;
   private vibration = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-    uniforms: { time: this.time, strength: this.strength, source: { value: this.source } },
+    uniforms: { time: this.vibrationTime, strength: this.strength, source: { value: this.source } },
     vertexShader: `
       varying vec2 p;
       void main() {
@@ -162,6 +164,7 @@ export class Senses {
     }
     this.vibration.visible = outdoors.vibration > 0;
     if (this.vibration.visible) {
+      this.vibrationTime.value = this.reducedMotion.matches ? 0 : outdoors.age;
       this.strength.value = outdoors.vibration;
       this.source.copy(outdoors.source).sub(camera.position).normalize()
         .applyQuaternion(this.inverse.copy(camera.quaternion).invert());
